@@ -55,10 +55,11 @@ where
             let mut source_xa: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -146,10 +147,11 @@ where
             let mut source_xu: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));
@@ -333,10 +335,11 @@ pub fn test_ggsw_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
             let mut source_xe: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.ggsw_noise_tmp_bytes(&ggsw_infos));

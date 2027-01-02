@@ -98,8 +98,9 @@ where
             {
                 let mut sk_glwe_src_backend = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_glwe_src.data_mut());
                 let sk_lwe_out_backend = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_lwe_out.data());
-                self.vec_znx_zero(&mut sk_glwe_src_backend, 0);
+                self.vec_znx_zero(1, &mut sk_glwe_src_backend, 0);
                 self.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut sk_glwe_src_backend)
                         .window_coeffs(0, sk_lwe_out.n().into()),
                     0,
@@ -110,7 +111,7 @@ where
             {
                 let sk_glwe_src_backend = scalar_znx_as_vec_znx_backend_ref_from_mut::<BE, Standard>(sk_glwe_src.data());
                 let mut sk_glwe_out_backend = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_glwe_out.data_mut());
-                self.vec_znx_automorphism(-1, &mut sk_glwe_out_backend, 0, &sk_glwe_src_backend, 0);
+                self.vec_znx_automorphism(1, -1, &mut sk_glwe_out_backend, 0, &sk_glwe_src_backend, 0);
             }
 
             sk_glwe_src.dist = sk_lwe_in.dist;
@@ -118,8 +119,9 @@ where
             {
                 let mut sk_glwe_src_backend = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_glwe_src.data_mut());
                 let sk_lwe_in_backend = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_lwe_in.data());
-                self.vec_znx_zero(&mut sk_glwe_src_backend, 0);
+                self.vec_znx_zero(1, &mut sk_glwe_src_backend, 0);
                 self.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut sk_glwe_src_backend)
                         .window_coeffs(0, sk_lwe_in.n().into()),
                     0,
@@ -130,7 +132,7 @@ where
             {
                 let sk_glwe_src_backend = scalar_znx_as_vec_znx_backend_ref_from_mut::<BE, Standard>(sk_glwe_src.data());
                 let mut sk_glwe_in_backend = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_glwe_in.data_mut());
-                self.vec_znx_automorphism(-1, &mut sk_glwe_in_backend, 0, &sk_glwe_src_backend, 0);
+                self.vec_znx_automorphism(1, -1, &mut sk_glwe_in_backend, 0, &sk_glwe_src_backend, 0);
             }
 
             self.glwe_switching_key_encrypt_sk(res, &sk_glwe_in, &sk_glwe_out, source_xe, source_xa, &mut enc_scratch);

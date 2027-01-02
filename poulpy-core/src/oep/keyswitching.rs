@@ -1,5 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
+use std::ops::Range;
+
 use poulpy_hal::{
     layouts::{
         Backend, Module, Ring, RoundingWitness, ScratchArena, Standard, VecZnxBackendMut, VecZnxDftBackendMut,
@@ -33,17 +35,20 @@ pub fn gglwe_product_digit_output_size(res_size: usize, key_size: usize, dsize: 
 /// Sixteen keeps the descriptor arrays on the stack and covers a full 16-way sum.
 pub const MAX_KEYSWITCH_BATCH: usize = 16;
 
-/// The rounding of one column of a product step: it rounds that column of the destination it is handed, with
-/// the witness it is handed, on the arena handed with a carry or else on the scratch of the step.
-pub type GGLWEProductRound<'a, B, Rg = Standard> =
-    dyn FnMut(&mut VecZnxBackendMut<'_, B, Rg>, Option<RoundingWitness<'_, B, Rg>>, Option<ScratchArena<'_, B>>) + 'a;
+/// The rounding of consecutive columns of a product step: it rounds those columns of the destination it is handed, each
+/// with the witness of its rank among those it is handed, or all without one when there is none, on the arena handed with
+/// carries or else on the scratch of the step.
+pub type GGLWEProductRound<'a, B, Rg = Standard> = dyn FnMut(&mut VecZnxBackendMut<'_, B, Rg>, Range<usize>, &mut [RoundingWitness<'_, B, Rg>], Option<ScratchArena<'_, B>>)
+    + 'a;
 
 /// The witness of a product step, which takes what each of its roundings hands over:
-/// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] runs each of them through it.
+/// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] runs all of them through it.
 pub trait GGLWEProductRoundings<B: Backend, Rg: Ring = Standard> {
-    /// Runs `round` once, on `res` and with what is taken of the rounding of its column `col`: the witness
-    /// `vec_znx_idft_normalize` takes of that rounding, or none, and with a carry the arena of its carry query.
-    fn round(&mut self, res: &mut VecZnxBackendMut<'_, B, Rg>, col: usize, round: &mut GGLWEProductRound<'_, B, Rg>);
+    /// Runs `round` on the columns `0..cols` of `res`, in increasing order, in one call or in several on consecutive ranges
+    /// that cover them. Each call hands over what is taken of the roundings of its range: no witness, or one per column, as
+    /// `vec_znx_idft_normalize` takes them, and with carries the arena of the largest of their carry queries.
+    /// One call lets a backend round every column at once.
+    fn round(&mut self, res: &mut VecZnxBackendMut<'_, B, Rg>, cols: usize, round: &mut GGLWEProductRound<'_, B, Rg>);
 }
 
 /// Backend implementation of the interleaved-digit GGLWE product.
@@ -313,15 +318,15 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
     /// - `res_base2k`, `res_k`, `res_offset` and `a_base2k` are the arguments of
     ///   `vec_znx_idft_normalize`, the same for every column.
     ///
-    /// - `witness` takes what each rounding hands over beside its output: with one, the rounding
-    ///   of column `col` runs inside `witness.round(res, col, ..)`, columns in order, with the
-    ///   witness it is handed there, as `vec_znx_idft_normalize` takes it, the sum on its column or
-    ///   the carry on its columns.
+    /// - `witness` takes what each rounding hands over beside its output: with one, the roundings
+    ///   run inside `witness.round(res, cols, ..)`, on the ranges of columns it asks for, in
+    ///   order, with the witnesses it hands over there, as `vec_znx_idft_normalize` takes
+    ///   them, the sum on its column or the carry on its columns.
     ///
     /// The reference, [`gglwe_product_idft_normalize_reference`](crate::reference::keyswitching::GGLWEProductDigitsStridedReference::gglwe_product_idft_normalize_reference),
     /// takes the product into `res_dft`, adds the addends there and calls `vec_znx_idft_normalize`
-    /// column by column, and [`gglwe_product_idft_normalize_witnessed_derived`](crate::oep::gglwe_product_idft_normalize_witnessed_derived)
-    /// is that composition with each of those calls run through a witness. Overrides must reproduce
+    /// on every column, and [`gglwe_product_idft_normalize_witnessed_derived`](crate::oep::gglwe_product_idft_normalize_witnessed_derived)
+    /// is that composition with the roundings run through a witness. Overrides must reproduce
     /// them bit for bit, what each witness holds included, within
     /// [`Self::gglwe_product_idft_normalize_tmp_bytes`] and, with a witness, what
     /// `vec_znx_idft_normalize` asks for the carry of one rounding; the caller records the metadata

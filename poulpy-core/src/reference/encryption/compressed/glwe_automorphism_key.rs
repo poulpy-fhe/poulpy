@@ -95,9 +95,14 @@ where
             {
                 let sk_backend = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(sk.data());
                 let mut sk_out_backend = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(sk_out.data_mut());
-                for i in 0..sk.rank().into() {
-                    self.vec_znx_automorphism(self.galois_element_inv::<Rg>(p), &mut sk_out_backend, i, &sk_backend, i);
-                }
+                self.vec_znx_automorphism(
+                    sk.rank().into(),
+                    self.galois_element_inv::<Rg>(p),
+                    &mut sk_out_backend,
+                    0,
+                    &sk_backend,
+                    0,
+                );
             }
             self.glwe_secret_prepare(&mut sk_out_prepared, &sk_out);
 

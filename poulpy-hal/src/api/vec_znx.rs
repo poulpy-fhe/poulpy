@@ -4,7 +4,7 @@ use crate::{
         VecZnxToBackendMut,
     },
     sampling::Noise,
-    source::{PrivateSeed, Source},
+    source::Source,
 };
 
 /// Scratch requirement of the normalization operations.
@@ -25,7 +25,7 @@ pub trait VecZnxNormalizeTmpBytes {
 /// Zeroing of one column of a vector.
 ///
 /// ```text
-/// op         vec_znx_zero(res, res_col)
+/// op         vec_znx_zero(cols, res, res_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = 0; the other columns of res are untouched
@@ -35,13 +35,13 @@ pub trait VecZnxNormalizeTmpBytes {
 /// ```
 pub trait VecZnxZero<B: Backend, Rg: Ring = Standard> {
     /// Writes zero into every limb of `res[res_col]`.
-    fn vec_znx_zero(&self, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize);
+    fn vec_znx_zero(&self, cols: usize, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize);
 }
 
 /// Normalization of a column at a destination radix and precision, with a power-of-two offset.
 ///
 /// ```text
-/// op         vec_znx_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
+/// op         vec_znx_normalize(cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col] = canon([[a[a_col]]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); the other columns of res are untouched
@@ -51,10 +51,11 @@ pub trait VecZnxZero<B: Backend, Rg: Ring = Standard> {
 /// test       test_vec_znx_normalize, test_vec_znx_window_normalize_ops
 /// ```
 pub trait VecZnxNormalize<B: Backend, Rg: Ring = Standard> {
-    #[allow(clippy::too_many_arguments)]
     /// Writes `a[a_col]`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into `res[res_col]`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_normalize(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -85,7 +86,7 @@ pub trait VecZnxGadgetDecomposeTmpBytes {
 /// Gadget digit layout of a column, for a gadget product with digits of `k_digit` bits.
 ///
 /// ```text
-/// op         vec_znx_gadget_decompose(res, res_col, a, a_col, base2k, k_digit, scratch)
+/// op         vec_znx_gadget_decompose(cols, res, res_col, a, a_col, base2k, k_digit, scratch)
 /// class      basis
 /// mutation   out-of-place
 /// definition with R = ceil(k_digit / base2k), w = k_digit - (R - 1) * base2k and dnum = res.size() / R, let
@@ -113,6 +114,7 @@ pub trait VecZnxGadgetDecompose<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_gadget_decompose(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -126,7 +128,7 @@ pub trait VecZnxGadgetDecompose<B: Backend, Rg: Ring = Standard> {
 /// In-place normalization of a column at a radix and precision, with a power-of-two offset.
 ///
 /// ```text
-/// op         vec_znx_normalize_assign(base2k, k, a_offset, a, a_col, scratch)
+/// op         vec_znx_normalize_assign(cols, base2k, k, a_offset, a, a_col, scratch)
 /// class      variant
 /// mutation   in-place
 /// definition a[a_col] = canon([[old(a)[a_col]]]_base2k * 2^a_offset, base2k, k, a.size()); the other columns of a are untouched
@@ -139,8 +141,10 @@ pub trait VecZnxGadgetDecompose<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxNormalizeAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `a[a_col]` with its value scaled by `2^a_offset` and normalized at `base2k` and `k`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_normalize_assign(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         a_offset: i64,
@@ -153,7 +157,7 @@ pub trait VecZnxNormalizeAssign<B: Backend, Rg: Ring = Standard> {
 /// Limbwise sum of two columns.
 ///
 /// ```text
-/// op         vec_znx_add(res, res_col, a, a_col, b, b_col)
+/// op         vec_znx_add(cols, res, res_col, a, a_col, b, b_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = a[a_col,j] + b[b_col,j]; the other columns of res are untouched
@@ -164,8 +168,10 @@ pub trait VecZnxNormalizeAssign<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxAdd<B: Backend, Rg: Ring = Standard> {
     /// Writes the sum of `a[a_col]` and `b[b_col]` into `res[res_col]`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_add(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -178,7 +184,7 @@ pub trait VecZnxAdd<B: Backend, Rg: Ring = Standard> {
 /// In-place limbwise addition of a column.
 ///
 /// ```text
-/// op         vec_znx_add_assign(res, res_col, a, a_col)
+/// op         vec_znx_add_assign(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition res[res_col,j] = old(res)[res_col,j] + a[a_col,j]; limbs from a.size() onward and the other columns of res are untouched
@@ -191,6 +197,7 @@ pub trait VecZnxAddAssign<B: Backend, Rg: Ring = Standard> {
     /// Adds `a[a_col]` into `res[res_col]`.
     fn vec_znx_add_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -201,7 +208,7 @@ pub trait VecZnxAddAssign<B: Backend, Rg: Ring = Standard> {
 /// Addition of a scalar polynomial into one limb of a column.
 ///
 /// ```text
-/// op         vec_znx_add_scalar_assign(res, res_col, res_limb, a, a_col)
+/// op         vec_znx_add_scalar_assign(cols, res, res_col, res_limb, a, a_col)
 /// class      derived
 /// mutation   accumulate
 /// definition res[res_col,res_limb] = old(res)[res_col,res_limb] + a[a_col]; all other limbs and columns of res are untouched
@@ -215,6 +222,7 @@ pub trait VecZnxAddScalarAssign<B: Backend, Rg: Ring = Standard> {
     /// Adds `a[a_col]` into limb `res_limb` of `res[res_col]`.
     fn vec_znx_add_scalar_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         res_limb: usize,
@@ -226,7 +234,7 @@ pub trait VecZnxAddScalarAssign<B: Backend, Rg: Ring = Standard> {
 /// Limbwise difference of two columns.
 ///
 /// ```text
-/// op         vec_znx_sub(res, res_col, a, a_col, b, b_col)
+/// op         vec_znx_sub(cols, res, res_col, a, a_col, b, b_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = a[a_col,j] - b[b_col,j]; the other columns of res are untouched
@@ -237,8 +245,10 @@ pub trait VecZnxAddScalarAssign<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxSub<B: Backend, Rg: Ring = Standard> {
     /// Writes the difference of `a[a_col]` and `b[b_col]` into `res[res_col]`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_sub(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -251,7 +261,7 @@ pub trait VecZnxSub<B: Backend, Rg: Ring = Standard> {
 /// In-place limbwise subtraction of a column.
 ///
 /// ```text
-/// op         vec_znx_sub_assign(res, res_col, a, a_col)
+/// op         vec_znx_sub_assign(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition res[res_col,j] = old(res)[res_col,j] - a[a_col,j]; limbs from a.size() onward and the other columns of res are untouched
@@ -264,6 +274,7 @@ pub trait VecZnxSubAssign<B: Backend, Rg: Ring = Standard> {
     /// Subtracts `a[a_col]` from `res[res_col]`.
     fn vec_znx_sub_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -274,7 +285,7 @@ pub trait VecZnxSubAssign<B: Backend, Rg: Ring = Standard> {
 /// In-place limbwise subtraction of the destination from a column.
 ///
 /// ```text
-/// op         vec_znx_sub_negate_assign(res, res_col, a, a_col)
+/// op         vec_znx_sub_negate_assign(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition res[res_col,j] = a[a_col,j] - old(res)[res_col,j]; the other columns of res are untouched
@@ -287,6 +298,7 @@ pub trait VecZnxSubNegateAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `res[res_col]` with `a[a_col]` minus its pre-call value.
     fn vec_znx_sub_negate_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -297,7 +309,7 @@ pub trait VecZnxSubNegateAssign<B: Backend, Rg: Ring = Standard> {
 /// Limbwise negation of a column.
 ///
 /// ```text
-/// op         vec_znx_negate(res, res_col, a, a_col)
+/// op         vec_znx_negate(cols, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = -a[a_col,j]; the other columns of res are untouched
@@ -309,6 +321,7 @@ pub trait VecZnxNegate<B: Backend, Rg: Ring = Standard> {
     /// Writes the negation of `a[a_col]` into `res[res_col]`.
     fn vec_znx_negate(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -319,7 +332,7 @@ pub trait VecZnxNegate<B: Backend, Rg: Ring = Standard> {
 /// In-place limbwise negation of a column.
 ///
 /// ```text
-/// op         vec_znx_negate_assign(a, a_col)
+/// op         vec_znx_negate_assign(cols, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition a[a_col,j] = -old(a)[a_col,j]; the other columns of a are untouched
@@ -329,7 +342,7 @@ pub trait VecZnxNegate<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxNegateAssign<B: Backend, Rg: Ring = Standard> {
     /// Negates every limb of `a[a_col]` in place.
-    fn vec_znx_negate_assign(&self, a: &mut VecZnxBackendMut<'_, B, Rg>, a_col: usize);
+    fn vec_znx_negate_assign(&self, cols: usize, a: &mut VecZnxBackendMut<'_, B, Rg>, a_col: usize);
 }
 
 /// Scratch requirement of the left-shift operations.
@@ -350,7 +363,7 @@ pub trait VecZnxLshTmpBytes {
 /// Left shift of a column by a power of two, normalized into the destination.
 ///
 /// ```text
-/// op         vec_znx_lsh(base2k, k, res, res_col, a, a_col, scratch)
+/// op         vec_znx_lsh(cols, base2k, k, res, res_col, a, a_col, scratch)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[res_col] = canon([[a[a_col]]]_base2k * 2^k, base2k, res.size() * base2k, res.size()); the other columns of res are untouched
@@ -366,6 +379,7 @@ pub trait VecZnxLsh<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_lsh(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -379,7 +393,7 @@ pub trait VecZnxLsh<B: Backend, Rg: Ring = Standard> {
 /// Accumulation of a left-shifted column into a destination.
 ///
 /// ```text
-/// op         vec_znx_lsh_add(base2k, k, res, res_col, a, a_col, scratch)
+/// op         vec_znx_lsh_add(cols, base2k, k, res, res_col, a, a_col, scratch)
 /// class      derived
 /// mutation   accumulate
 /// definition res[res_col,j] = old(res)[res_col,j] + canon([[a[a_col]]]_base2k * 2^k, base2k, res.size() * base2k, res.size())[j]; the other columns of res are untouched
@@ -396,6 +410,7 @@ pub trait VecZnxLshAdd<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_lsh_add(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -424,7 +439,7 @@ pub trait VecZnxRshTmpBytes {
 /// Right shift of a column by a power of two, normalized into the destination.
 ///
 /// ```text
-/// op         vec_znx_rsh(base2k, k, res, res_col, a, a_col, scratch)
+/// op         vec_znx_rsh(cols, base2k, k, res, res_col, a, a_col, scratch)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[res_col] = canon([[a[a_col]]]_base2k / 2^k, base2k, res.size() * base2k, res.size()); the other columns of res are untouched
@@ -440,6 +455,7 @@ pub trait VecZnxRsh<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_rsh(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -453,7 +469,7 @@ pub trait VecZnxRsh<B: Backend, Rg: Ring = Standard> {
 /// Accumulation of a right-shifted column into a destination.
 ///
 /// ```text
-/// op         vec_znx_rsh_add(base2k, k, res, res_col, a, a_col, scratch)
+/// op         vec_znx_rsh_add(cols, base2k, k, res, res_col, a, a_col, scratch)
 /// class      derived
 /// mutation   accumulate
 /// definition res[res_col,j] = old(res)[res_col,j] + canon([[a[a_col]]]_base2k / 2^k, base2k, res.size() * base2k, res.size())[j]; the other columns of res are untouched
@@ -470,6 +486,7 @@ pub trait VecZnxRshAdd<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_rsh_add(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -483,7 +500,7 @@ pub trait VecZnxRshAdd<B: Backend, Rg: Ring = Standard> {
 /// Subtraction of a left-shifted column from a destination.
 ///
 /// ```text
-/// op         vec_znx_lsh_sub(base2k, k, res, res_col, a, a_col, scratch)
+/// op         vec_znx_lsh_sub(cols, base2k, k, res, res_col, a, a_col, scratch)
 /// class      derived
 /// mutation   accumulate
 /// definition res[res_col,j] = old(res)[res_col,j] - canon([[a[a_col]]]_base2k * 2^k, base2k, res.size() * base2k, res.size())[j]; the other columns of res are untouched
@@ -500,6 +517,7 @@ pub trait VecZnxLshSub<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_lsh_sub(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -513,7 +531,7 @@ pub trait VecZnxLshSub<B: Backend, Rg: Ring = Standard> {
 /// Subtraction of a right-shifted column from a destination.
 ///
 /// ```text
-/// op         vec_znx_rsh_sub(base2k, k, res, res_col, a, a_col, scratch)
+/// op         vec_znx_rsh_sub(cols, base2k, k, res, res_col, a, a_col, scratch)
 /// class      derived
 /// mutation   accumulate
 /// definition res[res_col,j] = old(res)[res_col,j] - canon([[a[a_col]]]_base2k / 2^k, base2k, res.size() * base2k, res.size())[j]; the other columns of res are untouched
@@ -530,6 +548,7 @@ pub trait VecZnxRshSub<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_rsh_sub(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -543,7 +562,7 @@ pub trait VecZnxRshSub<B: Backend, Rg: Ring = Standard> {
 /// In-place left shift of a column by a power of two, normalized at its own width.
 ///
 /// ```text
-/// op         vec_znx_lsh_assign(base2k, k, a, a_col, scratch)
+/// op         vec_znx_lsh_assign(cols, base2k, k, a, a_col, scratch)
 /// class      derived
 /// mutation   in-place
 /// definition a[a_col] = canon([[old(a)[a_col]]]_base2k * 2^k, base2k, a.size() * base2k, a.size()); the other columns of a are untouched
@@ -558,6 +577,7 @@ pub trait VecZnxLshAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `a[a_col]` with its value shifted up by `k` bits and normalized at `base2k`.
     fn vec_znx_lsh_assign(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         a: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -569,7 +589,7 @@ pub trait VecZnxLshAssign<B: Backend, Rg: Ring = Standard> {
 /// In-place right shift of a column by a power of two, normalized at its own width.
 ///
 /// ```text
-/// op         vec_znx_rsh_assign(base2k, k, a, a_col, scratch)
+/// op         vec_znx_rsh_assign(cols, base2k, k, a, a_col, scratch)
 /// class      derived
 /// mutation   in-place
 /// definition a[a_col] = canon([[old(a)[a_col]]]_base2k / 2^k, base2k, a.size() * base2k, a.size()); the other columns of a are untouched
@@ -584,6 +604,7 @@ pub trait VecZnxRshAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `a[a_col]` with its value shifted down by `k` bits and normalized at `base2k`.
     fn vec_znx_rsh_assign(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         a: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -595,7 +616,7 @@ pub trait VecZnxRshAssign<B: Backend, Rg: Ring = Standard> {
 /// Multiplication of a column by a power of `X` in the ring.
 ///
 /// ```text
-/// op         vec_znx_rotate(p, res, res_col, a, a_col)
+/// op         vec_znx_rotate(cols, p, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = X^p * a[a_col,j] in R_N; the other columns of res are untouched
@@ -607,6 +628,7 @@ pub trait VecZnxRotate<B: Backend> {
     /// Writes `X^p` times `a[a_col]` into `res[res_col]`.
     fn vec_znx_rotate(
         &self,
+        cols: usize,
         p: i64,
         res: &mut VecZnxBackendMut<'_, B>,
         res_col: usize,
@@ -633,7 +655,7 @@ pub trait VecZnxRotateAssignTmpBytes {
 /// In-place multiplication of a column by a power of `X` in the ring.
 ///
 /// ```text
-/// op         vec_znx_rotate_assign(p, a, a_col, scratch)
+/// op         vec_znx_rotate_assign(cols, p, a, a_col, scratch)
 /// class      variant
 /// mutation   in-place
 /// definition a[a_col,j] = X^p * old(a)[a_col,j] in R_N; the other columns of a are untouched
@@ -646,13 +668,20 @@ pub trait VecZnxRotateAssignTmpBytes {
 /// ```
 pub trait VecZnxRotateAssign<B: Backend> {
     /// Multiplies every limb of `a[a_col]` by `X^p` in place.
-    fn vec_znx_rotate_assign(&self, p: i64, a: &mut VecZnxBackendMut<'_, B>, a_col: usize, scratch: &mut ScratchArena<'_, B>);
+    fn vec_znx_rotate_assign(
+        &self,
+        cols: usize,
+        p: i64,
+        a: &mut VecZnxBackendMut<'_, B>,
+        a_col: usize,
+        scratch: &mut ScratchArena<'_, B>,
+    );
 }
 
 /// Substitution `X -> X^k` on a column.
 ///
 /// ```text
-/// op         vec_znx_automorphism(k, res, res_col, a, a_col)
+/// op         vec_znx_automorphism(cols, k, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = sigma_k(a[a_col,j]) in R_N; the other columns of res are untouched
@@ -664,6 +693,7 @@ pub trait VecZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
     /// Writes the image of `a[a_col]` under `X -> X^k` into `res[res_col]`.
     fn vec_znx_automorphism(
         &self,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -690,7 +720,7 @@ pub trait VecZnxAutomorphismAssignTmpBytes {
 /// In-place substitution `X -> X^k` on a column.
 ///
 /// ```text
-/// op         vec_znx_automorphism_assign(k, res, res_col, scratch)
+/// op         vec_znx_automorphism_assign(cols, k, res, res_col, scratch)
 /// class      variant
 /// mutation   in-place
 /// definition res[res_col,j] = sigma_k(old(res)[res_col,j]) in R_N; the other columns of res are untouched
@@ -705,6 +735,7 @@ pub trait VecZnxAutomorphismAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `res[res_col]` with its image under `X -> X^k`.
     fn vec_znx_automorphism_assign(
         &self,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -715,7 +746,7 @@ pub trait VecZnxAutomorphismAssign<B: Backend, Rg: Ring = Standard> {
 /// Multiplication of a column by `X^p - 1` in the ring.
 ///
 /// ```text
-/// op         vec_znx_mul_xp_minus_one(p, res, res_col, a, a_col)
+/// op         vec_znx_mul_xp_minus_one(cols, p, res, res_col, a, a_col)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[res_col,j] = (X^p - 1) * a[a_col,j] in R_N; the other columns of res are untouched
@@ -729,6 +760,7 @@ pub trait VecZnxMulXpMinusOne<B: Backend> {
     /// Writes `X^p - 1` times `a[a_col]` into `res[res_col]`.
     fn vec_znx_mul_xp_minus_one(
         &self,
+        cols: usize,
         p: i64,
         res: &mut VecZnxBackendMut<'_, B>,
         res_col: usize,
@@ -755,7 +787,7 @@ pub trait VecZnxMulXpMinusOneAssignTmpBytes {
 /// In-place multiplication of a column by `X^p - 1` in the ring.
 ///
 /// ```text
-/// op         vec_znx_mul_xp_minus_one_assign(p, res, res_col, scratch)
+/// op         vec_znx_mul_xp_minus_one_assign(cols, p, res, res_col, scratch)
 /// class      derived
 /// mutation   in-place
 /// definition res[res_col,j] = (X^p - 1) * old(res)[res_col,j] in R_N; the other columns of res are untouched
@@ -770,6 +802,7 @@ pub trait VecZnxMulXpMinusOneAssign<B: Backend> {
     /// Multiplies every limb of `res[res_col]` by `X^p - 1` in place.
     fn vec_znx_mul_xp_minus_one_assign(
         &self,
+        cols: usize,
         p: i64,
         res: &mut VecZnxBackendMut<'_, B>,
         res_col: usize,
@@ -780,7 +813,7 @@ pub trait VecZnxMulXpMinusOneAssign<B: Backend> {
 /// Ring degree switch of a column, by coefficient insertion or selection.
 ///
 /// ```text
-/// op         vec_znx_switch_ring(res, res_col, a, a_col)
+/// op         vec_znx_switch_ring(cols, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition for 0 <= i < res.n(), res[res_col,j,i] = a[a_col,j,i * (a.n() / res.n())] if a.n() >= res.n(); otherwise res[res_col,j,i] = a[a_col,j,i / (res.n() / a.n())] if i mod (res.n() / a.n()) = 0, and 0 otherwise; the other columns of res are untouched
@@ -792,6 +825,7 @@ pub trait VecZnxSwitchRing<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col]` at the ring degree of `res` into `res[res_col]`.
     fn vec_znx_switch_ring(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
@@ -802,7 +836,7 @@ pub trait VecZnxSwitchRing<B: Backend, Rg: Ring = Standard> {
 /// Embedding of a conjugate-invariant column into the standard ring of twice its degree.
 ///
 /// ```text
-/// op         vec_znx_ci_embed(res, res_col, a, a_col)
+/// op         vec_znx_ci_embed(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   out-of-place
 /// definition res[res_col,j] = a[a_col,j,0] + sum_{0<i<N} a[a_col,j,i] (X^i + X^-i) in Z[X]/(X^2N + 1); the other columns of res are untouched
@@ -814,6 +848,7 @@ pub trait VecZnxCIEmbed<B: Backend> {
     /// Writes the embedded `a[a_col]` into `res[res_col]`.
     fn vec_znx_ci_embed(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, ConjugateInvariant>,
@@ -824,7 +859,7 @@ pub trait VecZnxCIEmbed<B: Backend> {
 /// Relative trace of a standard column onto the conjugate-invariant ring of half its degree.
 ///
 /// ```text
-/// op         vec_znx_ci_trace(res, res_col, a, a_col)
+/// op         vec_znx_ci_trace(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   out-of-place
 /// definition res[res_col,j,0] = 2 a[a_col,j,0]; res[res_col,j,i] = a[a_col,j,i] - a[a_col,j,2N-i] for 0 < i < N; the other columns of res are untouched
@@ -836,6 +871,7 @@ pub trait VecZnxCITrace<B: Backend> {
     /// Writes the trace of `a[a_col]` into `res[res_col]`.
     fn vec_znx_ci_trace(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, ConjugateInvariant>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, B>,
@@ -846,7 +882,7 @@ pub trait VecZnxCITrace<B: Backend> {
 /// Copy of one column into another.
 ///
 /// ```text
-/// op         vec_znx_copy(res, res_col, a, a_col)
+/// op         vec_znx_copy(cols, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = a[a_col,j]; the other columns of res are untouched
@@ -856,13 +892,35 @@ pub trait VecZnxCITrace<B: Backend> {
 /// ```
 pub trait VecZnxCopy<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col]` into `res[res_col]`.
-    fn vec_znx_copy(&self, res: &mut VecZnxBackendMut<'_, B, Rg>, res_col: usize, a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize);
+    fn vec_znx_copy(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Copies consecutive columns of `a`, each into column 0 of a vector of its own.
+    ///
+    /// ```text
+    /// op         vec_znx_copy_columns_to(res, a, a_col)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_copy(1, res[c], 0, a, a_col + c) for c = 0, 1, ..., res.len() - 1
+    /// domain     as for vec_znx_copy at every c; res[c].cols() >= 1, a_col + c < a.cols()
+    /// ensures    an empty res changes nothing
+    /// fallback   default body: vec_znx_copy on each vector in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_columns
+    /// ```
+    fn vec_znx_copy_columns_to(&self, res: &mut [VecZnxBackendMut<'_, B, Rg>], a: &VecZnxBackendRef<'_, B, Rg>, a_col: usize);
 }
 
 /// Filling of a column with a uniform torus value drawn from a pseudorandom stream.
 ///
 /// ```text
-/// op         vec_znx_fill_uniform_source(base2k, k, res, res_col, source)
+/// op         vec_znx_fill_uniform_source(cols, base2k, k, res, res_col, source)
 /// class      basis
 /// mutation   out-of-place
 /// definition for 0 <= i < res.n(), res[res_col,j,i] = 0 if j >= live(k, base2k), 2^pad(k, base2k) * floor((draw(reseed(source), j * res.n() + i, base2k) - 2^(base2k - 1)) / 2^pad(k, base2k)) if j = live(k, base2k) - 1, and draw(reseed(source), j * res.n() + i, base2k) - 2^(base2k - 1) otherwise; the other columns of res are untouched
@@ -874,6 +932,7 @@ pub trait VecZnxFillUniformSource<B: Backend, Rg: Ring = Standard> {
     /// Writes a uniform torus value of precision `k`, canonical at radix `base2k`, into `res[res_col]`, drawing from `source`.
     fn vec_znx_fill_uniform_source(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
@@ -888,10 +947,10 @@ pub trait VecZnxFillUniformSource<B: Backend, Rg: Ring = Standard> {
 /// op         vec_znx_fill_uniform_source_all(base2k, k, res, source)
 /// class      derived
 /// mutation   out-of-place
-/// definition vec_znx_fill_uniform_source(base2k, k, res, c, source) for c = 0, 1, ..., res.cols() - 1, in that order
+/// definition vec_znx_fill_uniform_source(res.cols(), base2k, k, res, 0, source)
 /// domain     res: a VecZnx or a window of one; base2k in 1..=62; 0 < k <= res.size() * base2k; source: the caller's pseudorandom stream
 /// ensures    every column of res is uniform over the torus at precision k and canonical at radix base2k; source advances by the 32 bytes of res.cols() seeds, column 0 first
-/// fallback   default body: vec_znx_fill_uniform_source on each column in increasing order
+/// fallback   default body: vec_znx_fill_uniform_source on every column
 /// override   allowed, drawing the same values
 /// test       test_vec_znx_fill_uniform_source_all_derived
 /// ```
@@ -902,26 +961,29 @@ pub trait VecZnxFillUniformSourceAll<B: Backend, Rg: Ring = Standard> {
         R: VecZnxToBackendMut<B, Rg>;
 }
 
-/// Addition to a column of a noise drawn from a seed, scaled by `2^-k`.
+/// Addition to a column of a noise drawn from a seed of a pseudorandom stream, scaled by `2^-k`.
 ///
 /// ```text
-/// op         vec_znx_add_noise(base2k, k, res, res_col, noise, seed)
+/// op         vec_znx_add_noise(cols, base2k, k, res, res_col, noise, source)
 /// class      basis
 /// mutation   accumulate
-/// definition for 0 <= j < live(k, base2k), res[res_col,j] = old(res)[res_col,j] + noise_limbs(noise, seed, res.n(), base2k, k)[j]; the other limbs and columns of res are untouched
-/// domain     res: a VecZnx or a window of one, of a power-of-two degree at most the module's; res_col < res.cols(); base2k in 1..=63; 0 < k <= res.size() * base2k; noise: a Gaussian with finite sigma >= 1, a uniform law with bits >= 1 or a centered binomial with eta in 1..=32; seed: 32 bytes
-/// ensures    the integers added depend on noise, seed, res.n() and the module's noise PRNG only, never on base2k, k, res_col or the content of res; the digits are not renormalized
+/// definition for 0 <= j < live(k, base2k), res[res_col,j] = old(res)[res_col,j] + noise_limbs(noise, seed, res.n(), base2k, k)[j], with seed the next 32 bytes of source; the other limbs and columns of res are untouched
+/// domain     res: a VecZnx or a window of one, of a power-of-two degree at most the module's; res_col < res.cols(); base2k in 1..=63; 0 < k <= res.size() * base2k; noise: a Gaussian with finite sigma >= 1, a uniform law with bits >= 1 or a centered binomial with eta in 1..=32; source: the caller's pseudorandom stream
+/// ensures    the integers added depend on noise, seed, res.n() and the module's noise PRNG only, never on base2k, k, res_col or the content of res; the digits are not renormalized; source advances by the 32 bytes of seed
 /// test       test_vec_znx_add_noise, test_vec_znx_add_noise_refusals, test_vec_znx_add_noise_matches_reference, test_vec_znx_window_ops
 /// ```
 pub trait VecZnxAddNoise<B: Backend, Rg: Ring = Standard> {
-    /// Adds the noise that `noise` and `seed` fix, scaled by `2^-k`, to `res[res_col]` as digits at radix `base2k`.
+    /// Adds the noise that `noise` and a seed drawn from `source` fix, scaled by `2^-k`, to `res[res_col]` as digits at radix
+    /// `base2k`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_add_noise(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &PrivateSeed,
+        source: &mut Source,
     );
 }

@@ -33,6 +33,12 @@
 
 #![allow(clippy::too_many_arguments)]
 
+mod columns;
+
+pub use columns::*;
+
+use std::ops::Range;
+
 use crate::{
     api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxBig, ScratchArenaTakeVecZnxDft},
     layouts::{
@@ -103,13 +109,8 @@ pub fn vmp_apply_dft_derived<BE, R, Rg: Ring>(
         a_dft_size,
     );
 
-    for j in 0..offset {
-        BE::vec_znx_dft_zero(module, &mut a_dft, j);
-    }
-
-    for j in 0..cols_to_copy {
-        BE::vec_znx_dft_apply(module, 1, 0, &mut a_dft, offset + j, a, a_start_col + j);
-    }
+    BE::vec_znx_dft_zero(module, offset, &mut a_dft, 0);
+    BE::vec_znx_dft_apply(module, cols_to_copy, 1, 0, &mut a_dft, offset, a, a_start_col);
 
     let mut res_ref = res.to_backend_mut();
     BE::vmp_apply_dft_to_dft(module, &mut res_ref, &a_dft.to_backend_ref(), b, 0, &mut scratch);
@@ -140,9 +141,9 @@ where
 /// accumulates over the same `limb_offset..limb_offset + res.size()` window
 /// of `b` that `vmp_apply_dft_to_dft` itself reads.
 ///
-/// The `vec_znx_dft_zero` loop over the accumulator is defensive:
+/// Zeroing the accumulator is defensive:
 /// `vmp_apply_dft_to_dft` zeroes the limbs past its bound by contract, and
-/// the loop keeps the sum correct on a kernel that only writes the limbs the
+/// it keeps the sum correct on a kernel that only writes the limbs the
 /// product reaches.
 #[doc(hidden)]
 pub fn vmp_apply_dft_to_dft_add_derived<BE, Rg: Ring>(
@@ -159,14 +160,9 @@ pub fn vmp_apply_dft_to_dft_add_derived<BE, Rg: Ring>(
     let res_size: usize = ZnxInfos::size(res);
     let (mut tmp, mut scratch) =
         ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), cols_out, res_size);
-    for col in 0..cols_out {
-        BE::vec_znx_dft_zero(module, &mut tmp, col);
-    }
+    BE::vec_znx_dft_zero(module, cols_out, &mut tmp, 0);
     BE::vmp_apply_dft_to_dft(module, &mut tmp, a, b, limb_offset, &mut scratch);
-    let tmp_ref = tmp.to_backend_ref();
-    for col in 0..cols_out {
-        BE::vec_znx_dft_add_assign(module, res, col, &tmp_ref, col);
-    }
+    BE::vec_znx_dft_add_assign(module, cols_out, res, 0, &tmp.to_backend_ref(), 0);
 }
 
 /// The bits a shift writes into `res_size` limbs, which are also the precision of its normalization.
@@ -224,6 +220,7 @@ where
 #[doc(hidden)]
 pub fn vec_znx_lsh_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -235,7 +232,7 @@ pub fn vec_znx_lsh_derived<BE, Rg: Ring>(
     BE: HalVecZnxImpl<Rg>,
 {
     let (res_k, offset) = lsh_normalization(base2k, k, res.size(), a.size());
-    BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
+    BE::vec_znx_normalize(module, cols, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
 
 /// Scratch for the whole right-shift family (ruling R1): `vec_znx_rsh`,
@@ -252,6 +249,7 @@ where
 #[doc(hidden)]
 pub fn vec_znx_rsh_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -263,7 +261,7 @@ pub fn vec_znx_rsh_derived<BE, Rg: Ring>(
     BE: HalVecZnxImpl<Rg>,
 {
     let (res_k, offset) = rsh_normalization::<BE>(base2k, k, res.size());
-    BE::vec_znx_normalize(module, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
+    BE::vec_znx_normalize(module, cols, res, base2k, res_k, offset, res_col, a, base2k, a_col, scratch);
 }
 
 /// Shifts into a temporary of `size` limbs carved from `scratch`, then accumulates it. The shifted temporary has the
@@ -304,6 +302,7 @@ pub fn check_shift_accumulator<BE: Backend, Rg: Ring>(
 #[doc(hidden)]
 pub fn vec_znx_lsh_add_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -314,22 +313,25 @@ pub fn vec_znx_lsh_add_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    vec_znx_shift_accumulate::<BE, Rg>(
-        a.n(),
-        res.size(),
-        scratch,
-        |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| {
-            check_shift_accumulator::<BE, Rg>(res, res_col, a);
-            BE::vec_znx_add_assign(module, res, res_col, tmp, 0);
-        },
-    );
+    for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+        vec_znx_shift_accumulate::<BE, Rg>(
+            a.n(),
+            res.size(),
+            scratch,
+            |tmp, rest| BE::vec_znx_lsh(module, 1, base2k, k, tmp, 0, a, a_col, rest),
+            |tmp| {
+                check_shift_accumulator::<BE, Rg>(res, res_col, a);
+                BE::vec_znx_add_assign(module, 1, res, res_col, tmp, 0);
+            },
+        );
+    });
 }
 
 /// `res -= a * 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
 #[doc(hidden)]
 pub fn vec_znx_lsh_sub_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -340,22 +342,25 @@ pub fn vec_znx_lsh_sub_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    vec_znx_shift_accumulate::<BE, Rg>(
-        a.n(),
-        res.size(),
-        scratch,
-        |tmp, rest| BE::vec_znx_lsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| {
-            check_shift_accumulator::<BE, Rg>(res, res_col, a);
-            BE::vec_znx_sub_assign(module, res, res_col, tmp, 0);
-        },
-    );
+    for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+        vec_znx_shift_accumulate::<BE, Rg>(
+            a.n(),
+            res.size(),
+            scratch,
+            |tmp, rest| BE::vec_znx_lsh(module, 1, base2k, k, tmp, 0, a, a_col, rest),
+            |tmp| {
+                check_shift_accumulator::<BE, Rg>(res, res_col, a);
+                BE::vec_znx_sub_assign(module, 1, res, res_col, tmp, 0);
+            },
+        );
+    });
 }
 
 /// `res += a / 2^k`. Sized by [`vec_znx_rsh_tmp_bytes_derived`].
 #[doc(hidden)]
 pub fn vec_znx_rsh_add_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -366,22 +371,25 @@ pub fn vec_znx_rsh_add_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    vec_znx_shift_accumulate::<BE, Rg>(
-        a.n(),
-        res.size(),
-        scratch,
-        |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| {
-            check_shift_accumulator::<BE, Rg>(res, res_col, a);
-            BE::vec_znx_add_assign(module, res, res_col, tmp, 0);
-        },
-    );
+    for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+        vec_znx_shift_accumulate::<BE, Rg>(
+            a.n(),
+            res.size(),
+            scratch,
+            |tmp, rest| BE::vec_znx_rsh(module, 1, base2k, k, tmp, 0, a, a_col, rest),
+            |tmp| {
+                check_shift_accumulator::<BE, Rg>(res, res_col, a);
+                BE::vec_znx_add_assign(module, 1, res, res_col, tmp, 0);
+            },
+        );
+    });
 }
 
 /// `res -= a / 2^k`. Sized by [`vec_znx_rsh_tmp_bytes_derived`].
 #[doc(hidden)]
 pub fn vec_znx_rsh_sub_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -392,22 +400,25 @@ pub fn vec_znx_rsh_sub_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    vec_znx_shift_accumulate::<BE, Rg>(
-        a.n(),
-        res.size(),
-        scratch,
-        |tmp, rest| BE::vec_znx_rsh(module, base2k, k, tmp, 0, a, a_col, rest),
-        |tmp| {
-            check_shift_accumulator::<BE, Rg>(res, res_col, a);
-            BE::vec_znx_sub_assign(module, res, res_col, tmp, 0);
-        },
-    );
+    for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+        vec_znx_shift_accumulate::<BE, Rg>(
+            a.n(),
+            res.size(),
+            scratch,
+            |tmp, rest| BE::vec_znx_rsh(module, 1, base2k, k, tmp, 0, a, a_col, rest),
+            |tmp| {
+                check_shift_accumulator::<BE, Rg>(res, res_col, a);
+                BE::vec_znx_sub_assign(module, 1, res, res_col, tmp, 0);
+            },
+        );
+    });
 }
 
 /// `a *= 2^k`. Sized by [`vec_znx_lsh_tmp_bytes_derived`].
 #[doc(hidden)]
 pub fn vec_znx_lsh_assign_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     a: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -416,25 +427,29 @@ pub fn vec_znx_lsh_assign_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
-    let size: usize = ZnxInfos::size(a);
-    let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, size);
-    BE::vec_znx_lsh(
-        module,
-        base2k,
-        k,
-        &mut tmp,
-        0,
-        &vec_znx_backend_ref_from_mut::<BE, Rg>(a),
-        a_col,
-        &mut scratch,
-    );
-    BE::vec_znx_copy(module, a, a_col, &tmp.to_backend_ref(), 0);
+    for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+        let size: usize = ZnxInfos::size(a);
+        let (mut tmp, mut scratch) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(a), 1, size);
+        BE::vec_znx_lsh(
+            module,
+            1,
+            base2k,
+            k,
+            &mut tmp,
+            0,
+            &vec_znx_backend_ref_from_mut::<BE, Rg>(a),
+            a_col,
+            &mut scratch,
+        );
+        BE::vec_znx_copy(module, 1, a, a_col, &tmp.to_backend_ref(), 0);
+    });
 }
 
 /// `a /= 2^k`. Sized by [`vec_znx_rsh_tmp_bytes_derived`].
 #[doc(hidden)]
 pub fn vec_znx_rsh_assign_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     a: &mut VecZnxBackendMut<'_, BE, Rg>,
@@ -444,13 +459,14 @@ pub fn vec_znx_rsh_assign_derived<BE, Rg: Ring>(
     BE: HalVecZnxImpl<Rg>,
 {
     let (res_k, offset) = rsh_normalization::<BE>(base2k, k, a.size());
-    BE::vec_znx_normalize_assign(module, base2k, res_k, offset, a, a_col, scratch);
+    BE::vec_znx_normalize_assign(module, cols, base2k, res_k, offset, a, a_col, scratch);
 }
 
 /// `res = (X^p - 1) * a`: rotate, then subtract the unrotated value.
 #[doc(hidden)]
 pub fn vec_znx_mul_xp_minus_one_derived<BE>(
     module: &Module<BE>,
+    cols: usize,
     p: i64,
     res: &mut VecZnxBackendMut<'_, BE>,
     res_col: usize,
@@ -459,8 +475,9 @@ pub fn vec_znx_mul_xp_minus_one_derived<BE>(
 ) where
     BE: HalVecZnxMonomialImpl,
 {
-    BE::vec_znx_rotate(module, p, res, res_col, a, a_col);
-    BE::vec_znx_sub_assign(module, res, res_col, a, a_col);
+    check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+    BE::vec_znx_rotate(module, cols, p, res, res_col, a, a_col);
+    BE::vec_znx_sub_assign(module, cols, res, res_col, a, a_col);
 }
 
 /// Scratch for [`vec_znx_mul_xp_minus_one_assign_derived`]: one `size`-limb
@@ -481,6 +498,7 @@ where
 #[doc(hidden)]
 pub fn vec_znx_mul_xp_minus_one_assign_derived<BE>(
     module: &Module<BE>,
+    cols: usize,
     p: i64,
     res: &mut VecZnxBackendMut<'_, BE>,
     res_col: usize,
@@ -488,22 +506,23 @@ pub fn vec_znx_mul_xp_minus_one_assign_derived<BE>(
 ) where
     BE: HalVecZnxMonomialImpl,
 {
-    let size: usize = ZnxInfos::size(res);
-    let (mut tmp, _) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(res), 1, size);
-    vec_znx_mul_xp_minus_one_derived::<BE>(
-        module,
-        p,
-        &mut tmp,
-        0,
-        &vec_znx_backend_ref_from_mut::<BE, Standard>(res),
-        res_col,
-    );
-    BE::vec_znx_copy(module, res, res_col, &tmp.to_backend_ref(), 0);
+    for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+        let size: usize = ZnxInfos::size(res);
+        let (mut tmp, _) = ScratchArenaTakeVecZnx::take_vec_znx_scratch(scratch.borrow(), ZnxInfos::n(res), 1, size);
+        vec_znx_mul_xp_minus_one_derived::<BE>(
+            module,
+            1,
+            p,
+            &mut tmp,
+            0,
+            &vec_znx_backend_ref_from_mut::<BE, Standard>(res),
+            res_col,
+        );
+        BE::vec_znx_copy(module, 1, res, res_col, &tmp.to_backend_ref(), 0);
+    });
 }
 
-/// Every column of `res`, in increasing order, filled by `vec_znx_fill_uniform_source`
-/// on `source`: the draws of the per-column api op, column
-/// by column.
+/// Every column of `res`, in increasing order, filled by `vec_znx_fill_uniform_source` on `source`.
 #[doc(hidden)]
 pub fn vec_znx_fill_uniform_source_all_derived<BE, R, Rg: Ring>(
     module: &Module<BE>,
@@ -516,9 +535,7 @@ pub fn vec_znx_fill_uniform_source_all_derived<BE, R, Rg: Ring>(
     R: VecZnxToBackendMut<BE, Rg>,
 {
     let mut res = res.to_backend_mut();
-    for col in 0..res.cols() {
-        BE::vec_znx_fill_uniform_source(module, base2k, k, &mut res, col, source);
-    }
+    BE::vec_znx_fill_uniform_source(module, res.cols(), base2k, k, &mut res, 0, source);
 }
 
 /// `res[res_col][res_limb] += a[a_col]`: an `add_assign` on the one-limb
@@ -526,6 +543,7 @@ pub fn vec_znx_fill_uniform_source_all_derived<BE, R, Rg: Ring>(
 #[doc(hidden)]
 pub fn vec_znx_add_scalar_assign_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
     res_col: usize,
     res_limb: usize,
@@ -534,9 +552,11 @@ pub fn vec_znx_add_scalar_assign_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
+    check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
     let mut window = vec_znx_reborrow_backend_mut::<BE, Rg>(res).window_limbs(res_limb, 1, 1);
     BE::vec_znx_add_assign(
         module,
+        cols,
         &mut window,
         res_col,
         &scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(a),
@@ -549,6 +569,7 @@ pub fn vec_znx_add_scalar_assign_derived<BE, Rg: Ring>(
 #[doc(hidden)]
 pub fn scalar_znx_automorphism_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     k: i64,
     res: &mut ScalarZnxBackendMut<'_, BE, Rg>,
     res_col: usize,
@@ -559,6 +580,7 @@ pub fn scalar_znx_automorphism_derived<BE, Rg: Ring>(
 {
     BE::vec_znx_automorphism(
         module,
+        cols,
         k,
         &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(res),
         res_col,
@@ -573,6 +595,7 @@ pub fn scalar_znx_automorphism_derived<BE, Rg: Ring>(
 #[doc(hidden)]
 pub fn scalar_znx_ci_embed_derived<BE>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut ScalarZnxBackendMut<'_, BE>,
     res_col: usize,
     a: &ScalarZnxBackendRef<'_, BE, ConjugateInvariant>,
@@ -582,6 +605,7 @@ pub fn scalar_znx_ci_embed_derived<BE>(
 {
     BE::vec_znx_ci_embed(
         module,
+        cols,
         &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(res),
         res_col,
         &scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, ConjugateInvariant>(a),
@@ -607,18 +631,17 @@ pub fn mat_znx_add_assign_derived<BE, Rg: Ring>(
         for col_in in 0..res.cols_in() {
             let mut res_entry = mat_znx_at_backend_mut_from_mut::<BE, Rg>(res, row, col_in);
             let a_entry = mat_znx_at_backend_ref_from_ref::<BE, Rg>(a, row, col_in);
-            for col_out in 0..a_entry.cols() {
-                BE::vec_znx_add_assign(module, &mut res_entry, col_out, &a_entry, col_out);
-            }
+            BE::vec_znx_add_assign(module, a_entry.cols(), &mut res_entry, 0, &a_entry, 0);
         }
     }
 }
 
-/// `res[i,c][res_col] = a[i,c][a_col]`: `vec_znx_copy` on every (row, input column) entry the two share, `vec_znx_zero`
+/// `res[i,c][res_col] = a[i,c][a_col]`, `cols` columns at a time: `vec_znx_copy` on every (row, input column) entry the two share, `vec_znx_zero`
 /// on the rows of `res` past `a`'s.
 #[doc(hidden)]
 pub fn mat_znx_copy_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut MatZnxBackendMut<'_, BE, Rg>,
     res_col: usize,
     a: &MatZnxBackendRef<'_, BE, Rg>,
@@ -630,14 +653,15 @@ pub fn mat_znx_copy_derived<BE, Rg: Ring>(
         (res.n(), res.cols_in()) == (a.n(), a.cols_in()),
         "mat_znx_copy: res and a differ in degree or input columns"
     );
+    check_columns(cols, &[(res_col, 1, res.cols_out()), (a_col, 1, a.cols_out())]);
     for row in 0..res.rows() {
         for col_in in 0..res.cols_in() {
             let mut res_entry = mat_znx_at_backend_mut_from_mut::<BE, Rg>(res, row, col_in);
             if row < a.rows() {
                 let a_entry = mat_znx_at_backend_ref_from_ref::<BE, Rg>(a, row, col_in);
-                BE::vec_znx_copy(module, &mut res_entry, res_col, &a_entry, a_col);
+                BE::vec_znx_copy(module, cols, &mut res_entry, res_col, &a_entry, a_col);
             } else {
-                BE::vec_znx_zero(module, &mut res_entry, res_col);
+                BE::vec_znx_zero(module, cols, &mut res_entry, res_col);
             }
         }
     }
@@ -655,6 +679,7 @@ pub fn mat_znx_normalize_tmp_bytes_derived<BE: HalVecZnxImpl<Rg>, Rg: Ring>(modu
 #[doc(hidden)]
 pub fn mat_znx_normalize_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut MatZnxBackendMut<'_, BE, Rg>,
     res_base2k: usize,
     res_k: usize,
@@ -671,6 +696,7 @@ pub fn mat_znx_normalize_derived<BE, Rg: Ring>(
         (res.n(), res.cols_in()) == (a.n(), a.cols_in()),
         "mat_znx_normalize: res and a differ in degree or input columns"
     );
+    check_columns(cols, &[(res_col, 1, res.cols_out()), (a_col, 1, a.cols_out())]);
     for row in 0..res.rows() {
         for col_in in 0..res.cols_in() {
             let mut res_entry = mat_znx_at_backend_mut_from_mut::<BE, Rg>(res, row, col_in);
@@ -678,6 +704,7 @@ pub fn mat_znx_normalize_derived<BE, Rg: Ring>(
                 let a_entry = mat_znx_at_backend_ref_from_ref::<BE, Rg>(a, row, col_in);
                 BE::vec_znx_normalize(
                     module,
+                    cols,
                     &mut res_entry,
                     res_base2k,
                     res_k,
@@ -689,7 +716,7 @@ pub fn mat_znx_normalize_derived<BE, Rg: Ring>(
                     scratch,
                 );
             } else {
-                BE::vec_znx_zero(module, &mut res_entry, res_col);
+                BE::vec_znx_zero(module, cols, &mut res_entry, res_col);
             }
         }
     }
@@ -699,6 +726,7 @@ pub fn mat_znx_normalize_derived<BE, Rg: Ring>(
 #[doc(hidden)]
 pub fn mat_znx_normalize_assign_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     base2k: usize,
     k: usize,
     a_offset: i64,
@@ -708,10 +736,11 @@ pub fn mat_znx_normalize_assign_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxImpl<Rg>,
 {
+    check_columns(cols, &[(a_col, 1, a.cols_out())]);
     for row in 0..a.rows() {
         for col_in in 0..a.cols_in() {
             let mut a_entry = mat_znx_at_backend_mut_from_mut::<BE, Rg>(a, row, col_in);
-            BE::vec_znx_normalize_assign(module, base2k, k, a_offset, &mut a_entry, a_col, scratch);
+            BE::vec_znx_normalize_assign(module, cols, base2k, k, a_offset, &mut a_entry, a_col, scratch);
         }
     }
 }
@@ -731,6 +760,7 @@ pub fn mat_znx_normalize_assign_derived<BE, Rg: Ring>(
 #[doc(hidden)]
 pub fn vec_znx_big_add_small_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
     res_col: usize,
     a: &VecZnxBigBackendRef<'_, BE, Rg>,
@@ -740,10 +770,11 @@ pub fn vec_znx_big_add_small_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
     // The in-place call would refuse `a` only after the promotion wrote `res`.
     check_embedded_operand(res.n(), a);
-    BE::vec_znx_big_from_small(res, res_col, b, b_col);
-    BE::vec_znx_big_add_assign(module, res, res_col, a, a_col);
+    BE::vec_znx_big_from_small(cols, res, res_col, b, b_col);
+    BE::vec_znx_big_add_assign(module, cols, res, res_col, a, a_col);
 }
 
 /// `res = a - b` with `a` the coefficient-domain operand: promote `a` into the
@@ -761,6 +792,7 @@ pub fn vec_znx_big_add_small_derived<BE, Rg: Ring>(
 #[doc(hidden)]
 pub fn vec_znx_big_sub_small_a_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
     res_col: usize,
     a: &VecZnxBackendRef<'_, BE, Rg>,
@@ -770,10 +802,11 @@ pub fn vec_znx_big_sub_small_a_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
     // The in-place call would refuse `b` only after the promotion wrote `res`.
     check_embedded_operand(res.n(), b);
-    BE::vec_znx_big_from_small(res, res_col, a, a_col);
-    BE::vec_znx_big_sub_assign(module, res, res_col, b, b_col);
+    BE::vec_znx_big_from_small(cols, res, res_col, a, a_col);
+    BE::vec_znx_big_sub_assign(module, cols, res, res_col, b, b_col);
 }
 
 /// `res = a - b` with `b` the coefficient-domain operand: promote `b` into the
@@ -791,6 +824,7 @@ pub fn vec_znx_big_sub_small_a_derived<BE, Rg: Ring>(
 #[doc(hidden)]
 pub fn vec_znx_big_sub_small_b_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
     res_col: usize,
     a: &VecZnxBigBackendRef<'_, BE, Rg>,
@@ -800,10 +834,11 @@ pub fn vec_znx_big_sub_small_b_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxBigImpl<Rg>,
 {
+    check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
     // The in-place call would refuse `a` only after the promotion wrote `res`.
     check_embedded_operand(res.n(), a);
-    BE::vec_znx_big_from_small(res, res_col, b, b_col);
-    BE::vec_znx_big_sub_negate_assign(module, res, res_col, a, a_col);
+    BE::vec_znx_big_from_small(cols, res, res_col, b, b_col);
+    BE::vec_znx_big_sub_negate_assign(module, cols, res, res_col, a, a_col);
 }
 
 /// Scratch for [`vec_znx_idft_normalize_derived`]: the `VecZnxBig` the
@@ -994,6 +1029,7 @@ pub fn check_idft_normalize<BE: HalVecZnxDftImpl<Rg>, Rg: Ring>(
 #[allow(clippy::too_many_arguments)]
 pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut VecZnxBackendMut<'_, BE, Rg>,
     res_base2k: usize,
     res_k: usize,
@@ -1002,15 +1038,15 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
     a: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     a_col: usize,
     a_base2k: usize,
-    addend: Option<(&VecZnxBackendRef<'_, BE, Rg>, usize)>,
-    witness: Option<RoundingWitness<'_, BE, Rg>>,
+    addend: Option<(&VecZnxBackendRef<'_, BE, Rg>, Range<usize>)>,
+    witnesses: &mut [RoundingWitness<'_, BE, Rg>],
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: HalVecZnxDftImpl<Rg>,
 {
-    let a_size: usize = ZnxInfos::size(a);
-    check_idft_normalize::<BE, Rg>(
+    vec_znx_idft_normalize_each(
         module,
+        cols,
         res,
         res_base2k,
         res_k,
@@ -1020,50 +1056,89 @@ pub fn vec_znx_idft_normalize_derived<BE, Rg: Ring>(
         a_col,
         a_base2k,
         addend,
-        witness.as_ref(),
-        vec_znx_idft_normalize_tmp_bytes_derived::<BE, Rg>,
-        vec_znx_idft_normalize_carry_tmp_bytes_derived::<BE, Rg>,
+        witnesses,
         scratch,
-    );
-    let carry: Option<RoundingCarry<'_, BE, Rg>> = match witness {
-        Some(RoundingWitness::Sum(mut sum, sum_col)) => {
+        |res, res_col, a, a_col, addend, witness, scratch| {
+            let a_size: usize = ZnxInfos::size(a);
+            check_idft_normalize::<BE, Rg>(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_col,
+                a_base2k,
+                addend,
+                witness.as_ref(),
+                vec_znx_idft_normalize_tmp_bytes_derived::<BE, Rg>,
+                vec_znx_idft_normalize_carry_tmp_bytes_derived::<BE, Rg>,
+                scratch,
+            );
+            let carry: Option<RoundingCarry<'_, BE, Rg>> = match witness {
+                Some(RoundingWitness::Sum(mut sum, sum_col)) => {
+                    BE::vec_znx_idft_apply(
+                        module,
+                        1,
+                        &mut sum,
+                        sum_col,
+                        &vec_znx_dft_backend_ref_from_mut(a),
+                        a_col,
+                        &mut scratch.borrow(),
+                    );
+                    if let Some((add, add_col)) = addend {
+                        BE::vec_znx_big_add_small_assign(module, 1, &mut sum, sum_col, add, add_col);
+                    }
+                    let sum_ref: VecZnxBigBackendRef<'_, BE, Rg> = vec_znx_big_backend_ref_from_mut(&sum);
+                    BE::vec_znx_big_normalize(
+                        module,
+                        1,
+                        res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        res_col,
+                        &sum_ref,
+                        a_base2k,
+                        sum_col,
+                        &mut [],
+                        scratch,
+                    );
+                    return;
+                }
+                Some(RoundingWitness::Carry(carry)) => Some(carry),
+                None => None,
+            };
+            let (mut big, mut scratch) =
+                ScratchArenaTakeVecZnxBig::take_vec_znx_big_scratch(scratch.borrow(), ZnxInfos::n(a), 1, a_size);
             BE::vec_znx_idft_apply(
                 module,
-                &mut sum,
-                sum_col,
+                1,
+                &mut big,
+                0,
                 &vec_znx_dft_backend_ref_from_mut(a),
                 a_col,
-                &mut scratch.borrow(),
+                &mut scratch,
             );
             if let Some((add, add_col)) = addend {
-                BE::vec_znx_big_add_small_assign(module, &mut sum, sum_col, add, add_col);
+                BE::vec_znx_big_add_small_assign(module, 1, &mut big, 0, add, add_col);
             }
-            let sum_ref: VecZnxBigBackendRef<'_, BE, Rg> = vec_znx_big_backend_ref_from_mut(&sum);
             BE::vec_znx_big_normalize(
-                module, res, res_base2k, res_k, res_offset, res_col, &sum_ref, a_base2k, sum_col, None, scratch,
+                module,
+                1,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                &big.to_backend_ref(),
+                a_base2k,
+                0,
+                carry.map(RoundingWitness::Carry).as_mut_slice(),
+                &mut scratch,
             );
-            return;
-        }
-        Some(RoundingWitness::Carry(carry)) => Some(carry),
-        None => None,
-    };
-    let (mut big, mut scratch) = ScratchArenaTakeVecZnxBig::take_vec_znx_big_scratch(scratch.borrow(), ZnxInfos::n(a), 1, a_size);
-    BE::vec_znx_idft_apply(module, &mut big, 0, &vec_znx_dft_backend_ref_from_mut(a), a_col, &mut scratch);
-    if let Some((add, add_col)) = addend {
-        BE::vec_znx_big_add_small_assign(module, &mut big, 0, add, add_col);
-    }
-    BE::vec_znx_big_normalize(
-        module,
-        res,
-        res_base2k,
-        res_k,
-        res_offset,
-        res_col,
-        &big.to_backend_ref(),
-        a_base2k,
-        0,
-        carry.map(RoundingWitness::Carry),
-        &mut scratch,
+        },
     );
 }
 
@@ -1155,7 +1230,18 @@ pub fn vec_znx_big_normalize_witness_derived<BE, Rg: Ring>(
         ),
         RoundingWitness::Sum(mut sum, sum_col) => {
             BE::vec_znx_big_normalize(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, None, scratch,
+                module,
+                1,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_base2k,
+                a_col,
+                &mut [],
+                scratch,
             );
             vec_znx_big_sum_witness_derived::<BE, Rg>(module, &mut sum, sum_col, a, a_col);
         }
@@ -1174,11 +1260,11 @@ pub fn vec_znx_big_sum_witness_derived<BE, Rg: Ring>(
     BE: HalVecZnxBigImpl<Rg>,
 {
     if a.is_dense() && a.n() >= BE::MIN_DEGREE && a.n().is_power_of_two() {
-        BE::vec_znx_big_automorphism(module, 1, sum, sum_col, a, a_col);
+        BE::vec_znx_big_automorphism(module, 1, 1, sum, sum_col, a, a_col);
     } else {
         // Negation copies logical limbs with zero extension and accepts coefficient windows.
-        BE::vec_znx_big_negate(module, sum, sum_col, a, a_col);
-        BE::vec_znx_big_negate_assign(module, sum, sum_col);
+        BE::vec_znx_big_negate(module, 1, sum, sum_col, a, a_col);
+        BE::vec_znx_big_negate_assign(module, 1, sum, sum_col);
     }
 }
 
@@ -1245,6 +1331,7 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
     };
     BE::vec_znx_big_normalize(
         module,
+        1,
         res,
         res_base2k,
         res_k,
@@ -1253,7 +1340,7 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
         a,
         a_base2k,
         a_col,
-        None,
+        &mut [],
         &mut scratch.borrow(),
     );
 
@@ -1266,10 +1353,11 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
     // representable source coefficient is already below the rounding threshold.
     let shifted = offset - head as i128;
     if integer == a.size() || shifted < i64::MIN as i128 {
-        BE::vec_znx_zero(module, &mut quotient, quotient_col);
+        BE::vec_znx_zero(module, 1, &mut quotient, quotient_col);
     } else {
         BE::vec_znx_big_normalize(
             module,
+            1,
             &mut whole.to_backend_mut(),
             res_base2k,
             precision,
@@ -1278,11 +1366,12 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
             &a.to_backend_ref().window_limbs(integer, 1, ZnxInfos::size(a) - integer),
             a_base2k,
             a_col,
-            None,
+            &mut [],
             &mut scratch_1.borrow(),
         );
         BE::vec_znx_copy(
             module,
+            1,
             &mut quotient,
             quotient_col,
             &whole.to_backend_ref().window_limbs(0, 1, limbs),
@@ -1295,7 +1384,7 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
     };
     // A negative offset can leave room for a remainder even when the sum is empty.
     if dropped == 0 || integer == a.size() {
-        BE::vec_znx_zero(module, &mut remainder, remainder_col);
+        BE::vec_znx_zero(module, 1, &mut remainder, remainder_col);
         return;
     }
     // The sum from the limb that holds `res_k` down, which its limbs hold exactly, less its rounding at `res_k`,
@@ -1305,6 +1394,7 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
     let (mut below, mut scratch_2) = scratch_1.take_vec_znx_scratch::<Rg>(n, 1, dropped);
     BE::vec_znx_big_normalize(
         module,
+        1,
         &mut below.to_backend_mut(),
         a_base2k,
         below_k,
@@ -1313,12 +1403,13 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
         &below_one,
         a_base2k,
         a_col,
-        None,
+        &mut [],
         &mut scratch_2.borrow(),
     );
     let (mut rounded, mut scratch_3) = scratch_2.take_vec_znx_scratch::<Rg>(n, 1, 1);
     BE::vec_znx_big_normalize(
         module,
+        1,
         &mut rounded.to_backend_mut(),
         a_base2k,
         match res_k % a_base2k {
@@ -1330,12 +1421,13 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
         &below_one,
         a_base2k,
         a_col,
-        None,
+        &mut [],
         &mut scratch_3.borrow(),
     );
-    BE::vec_znx_sub_assign(module, &mut below.to_backend_mut(), 0, &rounded.to_backend_ref(), 0);
+    BE::vec_znx_sub_assign(module, 1, &mut below.to_backend_mut(), 0, &rounded.to_backend_ref(), 0);
     BE::vec_znx_normalize_assign(
         module,
+        1,
         a_base2k,
         below_k,
         0,
@@ -1343,13 +1435,14 @@ fn vec_znx_big_normalize_carry_derived<BE, Rg: Ring>(
         0,
         &mut scratch_3.borrow(),
     );
-    BE::vec_znx_copy(module, &mut remainder, remainder_col, &below.to_backend_ref(), 0);
+    BE::vec_znx_copy(module, 1, &mut remainder, remainder_col, &below.to_backend_ref(), 0);
 }
 
 /// `res = tau_p(a)`: build the plan for `p`, apply it, drop it.
 #[doc(hidden)]
 pub fn vec_znx_dft_automorphism_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     p: i64,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     res_col: usize,
@@ -1359,7 +1452,7 @@ pub fn vec_znx_dft_automorphism_derived<BE, Rg: Ring>(
     BE: HalVecZnxDftImpl<Rg>,
 {
     let plan = BE::vec_znx_dft_automorphism_plan(module, res.n(), p);
-    BE::vec_znx_dft_automorphism_with_plan(module, &plan, res, res_col, a, a_col);
+    BE::vec_znx_dft_automorphism_with_plan(module, cols, &plan, res, res_col, a, a_col);
 }
 
 /// Scratch for [`vec_znx_dft_automorphism_add_with_plan_derived`]: the limbs
@@ -1380,6 +1473,7 @@ where
 #[doc(hidden)]
 pub fn vec_znx_dft_automorphism_add_with_plan_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     plan: &BE::AutomorphismPlan,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     res_col: usize,
@@ -1389,10 +1483,12 @@ pub fn vec_znx_dft_automorphism_add_with_plan_derived<BE, Rg: Ring>(
 ) where
     BE: HalVecZnxDftImpl<Rg>,
 {
-    let size: usize = ZnxInfos::size(res).min(ZnxInfos::size(a));
-    let (mut tmp, _) = ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), 1, size);
-    BE::vec_znx_dft_automorphism_with_plan(module, plan, &mut tmp, 0, a, a_col);
-    BE::vec_znx_dft_add_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+        let size: usize = ZnxInfos::size(res).min(ZnxInfos::size(a));
+        let (mut tmp, _) = ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), 1, size);
+        BE::vec_znx_dft_automorphism_with_plan(module, 1, plan, &mut tmp, 0, a, a_col);
+        BE::vec_znx_dft_add_assign(module, 1, res, res_col, &tmp.to_backend_ref(), 0);
+    });
 }
 
 /// Scratch for [`svp_apply_dft_derived`]: the transformed right operand.
@@ -1408,6 +1504,7 @@ where
 #[doc(hidden)]
 pub fn svp_apply_dft_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     res_col: usize,
     a: &SvpPPolBackendRef<'_, BE, Rg>,
@@ -1418,10 +1515,17 @@ pub fn svp_apply_dft_derived<BE, Rg: Ring>(
 ) where
     BE: HalSvpImpl<Rg>,
 {
-    let b_size: usize = ZnxInfos::size(b);
-    let (mut b_dft, _) = ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), 1, b_size);
-    BE::vec_znx_dft_apply(module, 1, 0, &mut b_dft, 0, b, b_col);
-    BE::svp_apply_dft_to_dft(module, res, res_col, a, a_col, &b_dft.to_backend_ref(), 0);
+    for_each_column(
+        cols,
+        [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+        |[res_col, a_col, b_col]| {
+            let b_size: usize = ZnxInfos::size(b);
+            let (mut b_dft, _) =
+                ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), 1, b_size);
+            BE::vec_znx_dft_apply(module, 1, 1, 0, &mut b_dft, 0, b, b_col);
+            BE::svp_apply_dft_to_dft(module, 1, res, res_col, a, a_col, 0, &b_dft.to_backend_ref(), 0);
+        },
+    );
 }
 
 /// Scratch for [`cnv_pvec_self_prepare_derived`]: the larger of the two prepares.
@@ -1478,6 +1582,7 @@ where
 #[doc(hidden)]
 pub fn cnv_apply_dft_add_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     cnv_offset: usize,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     res_col: usize,
@@ -1485,16 +1590,38 @@ pub fn cnv_apply_dft_add_derived<BE, Rg: Ring>(
     a_col: usize,
     b: &CnvPVecRBackendRef<'_, BE, Rg>,
     b_col: usize,
+    b_step: usize,
     b_galois: i64,
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: HalCnvImpl<Rg>,
 {
-    let res_size: usize = ZnxInfos::size(res);
-    let (mut tmp, mut scratch) =
-        ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), 1, res_size);
-    BE::cnv_apply_dft(module, cnv_offset, &mut tmp, 0, a, a_col, b, b_col, b_galois, &mut scratch);
-    BE::vec_znx_dft_add_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    for_each_cnv_column(
+        cols,
+        (res_col, res.cols()),
+        (a_col, a.cols()),
+        (b_col, b_step, b.cols()),
+        |[res_col, a_col, b_col]| {
+            let res_size: usize = ZnxInfos::size(res);
+            let (mut tmp, mut scratch) =
+                ScratchArenaTakeVecZnxDft::take_vec_znx_dft_scratch(scratch.borrow(), ZnxInfos::n(res), 1, res_size);
+            BE::cnv_apply_dft(
+                module,
+                1,
+                cnv_offset,
+                &mut tmp,
+                0,
+                a,
+                a_col,
+                b,
+                b_col,
+                0,
+                b_galois,
+                &mut scratch,
+            );
+            BE::vec_znx_dft_add_assign(module, 1, res, res_col, &tmp.to_backend_ref(), 0);
+        },
+    );
 }
 
 /// Scratch for [`cnv_apply_dft_sum_derived`]: the larger of the one
@@ -1521,48 +1648,55 @@ where
 #[doc(hidden)]
 pub fn cnv_apply_dft_sum_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     cnv_offset: usize,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     res_col: usize,
-    terms: &[CnvDftAccTerm<'_, BE, Rg>],
+    terms: &mut [CnvDftAccTerm<'_, BE, Rg>],
     scratch: &mut ScratchArena<'_, BE>,
 ) where
     BE: HalCnvImpl<Rg>,
 {
-    if terms.is_empty() {
-        BE::vec_znx_dft_zero(module, res, res_col);
-        return;
-    }
-    check_cnv_dft_terms::<BE, Rg>(ZnxInfos::n(res), terms);
-    for (idx, term) in terms.iter().enumerate() {
-        if idx == 0 {
-            BE::cnv_apply_dft(
-                module,
-                cnv_offset,
-                res,
-                res_col,
-                &term.a,
-                term.a_col,
-                &term.b,
-                term.b_col,
-                term.b_galois,
-                scratch,
-            );
-        } else {
-            BE::cnv_apply_dft_add(
-                module,
-                cnv_offset,
-                res,
-                res_col,
-                &term.a,
-                term.a_col,
-                &term.b,
-                term.b_col,
-                term.b_galois,
-                scratch,
-            );
+    cnv_apply_dft_sum_each(cols, res, res_col, terms, scratch, |res, res_col, terms, scratch| {
+        if terms.is_empty() {
+            BE::vec_znx_dft_zero(module, 1, res, res_col);
+            return;
         }
-    }
+        check_cnv_dft_terms::<BE, Rg>(ZnxInfos::n(res), terms);
+        for (idx, term) in terms.iter().enumerate() {
+            if idx == 0 {
+                BE::cnv_apply_dft(
+                    module,
+                    1,
+                    cnv_offset,
+                    res,
+                    res_col,
+                    &term.a,
+                    term.a_col,
+                    &term.b,
+                    term.b_col,
+                    0,
+                    term.b_galois,
+                    scratch,
+                );
+            } else {
+                BE::cnv_apply_dft_add(
+                    module,
+                    1,
+                    cnv_offset,
+                    res,
+                    res_col,
+                    &term.a,
+                    term.a_col,
+                    &term.b,
+                    term.b_col,
+                    0,
+                    term.b_galois,
+                    scratch,
+                );
+            }
+        }
+    });
 }
 
 /// Scratch for [`cnv_by_const_apply_add_derived`]: one `res_size`-limb
@@ -1587,6 +1721,7 @@ where
 #[doc(hidden)]
 pub fn cnv_by_const_apply_add_derived<BE, Rg: Ring>(
     module: &Module<BE>,
+    cols: usize,
     cnv_offset: usize,
     res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
     res_col: usize,
@@ -1598,11 +1733,13 @@ pub fn cnv_by_const_apply_add_derived<BE, Rg: Ring>(
 ) where
     BE: HalCnvImpl<Rg>,
 {
-    let res_size: usize = ZnxInfos::size(res);
-    let (mut tmp, mut scratch) =
-        ScratchArenaTakeVecZnxBig::take_vec_znx_big_scratch(scratch.borrow(), ZnxInfos::n(res), 1, res_size);
-    BE::cnv_by_const_apply(module, cnv_offset, &mut tmp, 0, a, a_col, b, b_col, &mut scratch);
-    BE::vec_znx_big_add_assign(module, res, res_col, &tmp.to_backend_ref(), 0);
+    for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+        let res_size: usize = ZnxInfos::size(res);
+        let (mut tmp, mut scratch) =
+            ScratchArenaTakeVecZnxBig::take_vec_znx_big_scratch(scratch.borrow(), ZnxInfos::n(res), 1, res_size);
+        BE::cnv_by_const_apply(module, 1, cnv_offset, &mut tmp, 0, a, a_col, b, b_col, &mut scratch);
+        BE::vec_znx_big_add_assign(module, 1, res, res_col, &tmp.to_backend_ref(), 0);
+    });
 }
 
 /// Scratch for [`cnv_pairwise_apply_dft_derived`]: the larger of the one
@@ -1641,13 +1778,13 @@ pub fn cnv_pairwise_apply_dft_derived<BE, Rg: Ring>(
     let n: usize = ZnxInfos::n(res);
     check_cnv_dft_term::<BE, Rg>(n, a, i, b, i, 1);
     check_cnv_dft_term::<BE, Rg>(n, a, j, b, j, 1);
-    BE::cnv_apply_dft(module, cnv_offset, res, res_col, a, i, b, i, 1, scratch);
+    BE::cnv_apply_dft(module, 1, cnv_offset, res, res_col, a, i, b, i, 0, 1, scratch);
     if i == j {
         return;
     }
-    BE::cnv_apply_dft_add(module, cnv_offset, res, res_col, a, i, b, j, 1, scratch);
-    BE::cnv_apply_dft_add(module, cnv_offset, res, res_col, a, j, b, i, 1, scratch);
-    BE::cnv_apply_dft_add(module, cnv_offset, res, res_col, a, j, b, j, 1, scratch);
+    BE::cnv_apply_dft_add(module, 1, cnv_offset, res, res_col, a, i, b, j, 0, 1, scratch);
+    BE::cnv_apply_dft_add(module, 1, cnv_offset, res, res_col, a, j, b, i, 0, 1, scratch);
+    BE::cnv_apply_dft_add(module, 1, cnv_offset, res, res_col, a, j, b, j, 0, 1, scratch);
 }
 
 #[cfg(test)]

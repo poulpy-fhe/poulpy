@@ -102,6 +102,7 @@ pub fn test_glwe_keyswitch_ignores_dirty_scratch<BE: crate::test_suite::noise::T
         let mut source_xa: Source = module.source([0u8; 32]);
 
         module.vec_znx_fill_uniform_source(
+            1,
             pt_in.base2k().into(),
             pt_in.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_in.data),
@@ -232,6 +233,7 @@ pub fn test_glwe_external_product_ignores_dirty_scratch<BE: crate::test_suite::n
         let mut source_xa: Source = module.source([0u8; 32]);
 
         module.vec_znx_fill_uniform_source(
+            1,
             base2k,
             pt_in.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_in.data),

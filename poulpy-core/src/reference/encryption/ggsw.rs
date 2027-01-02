@@ -154,7 +154,7 @@ pub(super) fn ggsw_encrypt_rows<BE: Backend + HalVecZnxImpl<Rg>, Rg: Ring>(
             );
         } else if rank > 1 {
             let (mut dft, mut rest) = work.borrow().take_vec_znx_dft_scratch(layout.n.as_usize(), 1, layout.size());
-            module.vec_znx_dft_apply(1, 0, &mut dft, 0, &message.to_backend_ref().data, 0);
+            module.vec_znx_dft_apply(1, 1, 0, &mut dft, 0, &message.to_backend_ref().data, 0);
             for i in 0..rank {
                 encrypt(
                     row,

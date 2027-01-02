@@ -224,7 +224,7 @@ pub(crate) fn product_runs_inverse_head<RT: GpuRuntime>(n: usize, cols: usize) -
 /// [`gglwe_product_fused`] without an automorphism into a fresh `res`, with
 /// the first launch of the inverse transform of `res` run by the product
 /// itself: `res` is then completed by [`super::idft_tail`] and normalized by
-/// [`super::idft_normalize_after_tail`] column by column. Returns `false`,
+/// [`super::idft_normalize_columns_after_inverse`]. Returns `false`,
 /// having done nothing, when the degree has no such launch to take over or the
 /// key has other than two output columns.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
@@ -375,12 +375,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVmpImpl<R> for NTT4x30Gpu<RT> {
                     all.size,
                 );
             } else {
-                for col in 0..first {
-                    Self::vec_znx_dft_zero(module, &mut a_dft, col);
-                }
-                for col in 0..shared {
-                    Self::vec_znx_dft_apply(module, 1, 0, &mut a_dft, first + col, a, skipped + col);
-                }
+                Self::vec_znx_dft_zero(module, first, &mut a_dft, 0);
+                Self::vec_znx_dft_apply(module, shared, 1, 0, &mut a_dft, first, a, skipped);
             }
         }
         let mut res = res.to_backend_mut();

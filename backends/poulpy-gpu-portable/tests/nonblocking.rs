@@ -49,6 +49,7 @@ async fn client() {
     let mut sum = VecZnxAlloc::<NTT4x30Wgpu>::vec_znx_alloc::<Standard>(&module, n, cols, size);
     let add = |sum: &mut VecZnx<<NTT4x30Wgpu as Backend>::OwnedBuf, i64>, col| {
         module.vec_znx_add_assign(
+            1,
             &mut VecZnxToBackendMut::<NTT4x30Wgpu>::to_backend_mut(sum),
             col,
             &VecZnxToBackendRef::<NTT4x30Wgpu>::to_backend_ref(&a),

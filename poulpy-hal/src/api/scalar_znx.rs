@@ -1,13 +1,13 @@
 use crate::{
     layouts::{Backend, ConjugateInvariant, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef, Standard},
     sampling::Distribution,
-    source::PrivateSeed,
+    source::Source,
 };
 
 /// Substitution `X -> X^k` on a column of a scalar vector.
 ///
 /// ```text
-/// op         scalar_znx_automorphism(k, res, res_col, a, a_col)
+/// op         scalar_znx_automorphism(cols, k, res, res_col, a, a_col)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[res_col] = sigma_k(a[a_col,0]) in R_N; the other columns of res are untouched
@@ -19,8 +19,10 @@ use crate::{
 /// ```
 pub trait ScalarZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
     /// Writes the image of `a[a_col]` under `X -> X^k` into `res[res_col]`.
+    #[allow(clippy::too_many_arguments)]
     fn scalar_znx_automorphism(
         &self,
+        cols: usize,
         k: i64,
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -32,7 +34,7 @@ pub trait ScalarZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
 /// Embedding of a conjugate-invariant scalar column into the standard ring of twice its degree.
 ///
 /// ```text
-/// op         scalar_znx_ci_embed(res, res_col, a, a_col)
+/// op         scalar_znx_ci_embed(cols, res, res_col, a, a_col)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[res_col] = a[a_col,0] + sum_{0<i<N} a[a_col,i] (X^i + X^-i) in Z[X]/(X^2N + 1); the other columns of res are untouched
@@ -44,8 +46,10 @@ pub trait ScalarZnxAutomorphism<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait ScalarZnxCIEmbed<B: Backend> {
     /// Writes the embedded `a[a_col]` into `res[res_col]`.
+    #[allow(clippy::too_many_arguments)]
     fn scalar_znx_ci_embed(
         &self,
+        cols: usize,
         res: &mut ScalarZnxBackendMut<'_, B>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, B, ConjugateInvariant>,
@@ -53,24 +57,25 @@ pub trait ScalarZnxCIEmbed<B: Backend> {
     );
 }
 
-/// Filling of a column with a secret drawn from a seed.
+/// Filling of a column with a secret drawn from a seed of a pseudorandom stream.
 ///
 /// ```text
-/// op         scalar_znx_fill_distribution(res, res_col, dist, seed)
+/// op         scalar_znx_fill_distribution(cols, res, res_col, dist, source)
 /// class      basis
 /// mutation   out-of-place
-/// definition for 0 <= i < res.n(), res[res_col,0,i] = secret(dist, seed, res.n())[i]; the other columns of res are untouched
-/// domain     res: a ScalarZnx of any degree, which the module degree does not bound; res_col < res.cols(); dist: TernaryFixed(h) or BinaryFixed(h) with h <= res.n(), TernaryProb(p) or BinaryProb(p) with p in [0, 1], BinaryBlock(b) with b >= 1 dividing res.n(), or ZERO; seed: 32 bytes
-/// ensures    res[res_col] holds the secret that dist, seed, res.n() and the module's secret PRNG fix; nothing else enters the draw
+/// definition for 0 <= i < res.n(), res[res_col,0,i] = secret(dist, seed, res.n())[i], with seed the next 32 bytes of source; the other columns of res are untouched
+/// domain     res: a ScalarZnx of any degree, which the module degree does not bound; res_col < res.cols(); dist: TernaryFixed(h) or BinaryFixed(h) with h <= res.n(), TernaryProb(p) or BinaryProb(p) with p in [0, 1], BinaryBlock(b) with b >= 1 dividing res.n(), or ZERO; source: the caller's pseudorandom stream
+/// ensures    res[res_col] holds the secret that dist, seed, res.n() and the module's secret PRNG fix; nothing else enters the draw; source advances by the 32 bytes of seed
 /// test       test_scalar_znx_fill_distribution, test_scalar_znx_fill_distribution_refusals, test_scalar_znx_fill_distribution_matches_reference
 /// ```
 pub trait ScalarZnxFillDistribution<B: Backend, Rg: Ring = Standard> {
-    /// Writes the secret that `dist` and `seed` fix into `res[res_col]`.
+    /// Writes the secret that `dist` and a seed drawn from `source` fix into `res[res_col]`.
     fn scalar_znx_fill_distribution(
         &self,
+        cols: usize,
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &PrivateSeed,
+        source: &mut Source,
     );
 }

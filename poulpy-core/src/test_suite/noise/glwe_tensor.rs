@@ -297,6 +297,7 @@ where
 
             module.glwe_tensor_decrypt(&res_tensor, &mut pt_have, &sk_dft, &sk_tensor_prep, &mut scratch.borrow());
             module.vec_znx_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_want.data),
                 out_base2k,
                 k,
@@ -310,6 +311,7 @@ where
 
             module.glwe_sub(&mut pt_tmp, &pt_have, &pt_want);
             module.vec_znx_normalize_assign(
+                1,
                 pt_tmp.base2k().as_usize(),
                 pt_tmp.data.size() * pt_tmp.base2k().as_usize(),
                 0,
@@ -337,6 +339,7 @@ where
 
             module.glwe_sub(&mut pt_tmp, &pt_have, &pt_want);
             module.vec_znx_normalize_assign(
+                1,
                 pt_tmp.base2k().as_usize(),
                 pt_tmp.data.size() * pt_tmp.base2k().as_usize(),
                 0,
@@ -883,6 +886,7 @@ where
         for role in ["product", "square", "left is the destination", "sum of three products"] {
             let sum_role = role == "sum of three products";
             module.vec_znx_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
                 base2k,
                 k,
@@ -962,6 +966,7 @@ where
 
             module.glwe_sub(&mut pt_tmp, &pt_have, &pt_want);
             module.vec_znx_normalize_assign(
+                1,
                 base2k,
                 pt_tmp.data.size() * base2k,
                 0,
@@ -1417,6 +1422,7 @@ where
             glwe_decrypt_checked(module, &res_relin_tensor, &mut pt_want, &sk_dft, &mut scratch.borrow());
             module.glwe_sub(&mut pt_tmp, &pt_have, &pt_want);
             module.vec_znx_normalize_assign(
+                1,
                 pt_tmp.base2k().as_usize(),
                 pt_tmp.data.size() * pt_tmp.base2k().as_usize(),
                 0,
@@ -1498,6 +1504,7 @@ where
 
         let (b_size, a_size) = (pt_b.size(), pt_a.size());
         module.vec_znx_fill_uniform_source(
+            1,
             17,
             b_size * 17,
             &mut vec_znx_backend_mut::<BE, Rg>(pt_b.data_mut()),
@@ -1505,6 +1512,7 @@ where
             &mut source_xa,
         );
         module.vec_znx_fill_uniform_source(
+            1,
             17,
             a_size * 17,
             &mut vec_znx_backend_mut::<BE, Rg>(pt_a.data_mut()),
@@ -1542,6 +1550,7 @@ where
 
             glwe_decrypt_checked(module, &res, &mut pt_have, &sk_dft, &mut scratch.borrow());
             module.vec_znx_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
                 out_base2k,
                 k,
@@ -1555,6 +1564,7 @@ where
 
             module.glwe_sub(&mut pt_tmp, &pt_have, &pt_want);
             module.vec_znx_normalize_assign(
+                1,
                 pt_tmp.base2k().as_usize(),
                 pt_tmp.data.size() * pt_tmp.base2k().as_usize(),
                 0,
@@ -1623,6 +1633,7 @@ pub fn test_glwe_mul_plain_plaintext_degree<BE: crate::test_suite::noise::TestBa
                     k: (2 * base2k).into(),
                 });
             module.vec_znx_switch_ring(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(pt_dense.data_mut()),
                 0,
                 &vec_znx_backend_ref::<BE, Rg>(pt_small.data()),

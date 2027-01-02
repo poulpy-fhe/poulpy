@@ -38,7 +38,7 @@ where
             for col_in in 0..cols {
                 let mut glwe = GGSWAtBackendMut::<BE>::at_backend_mut(ggsw, row, col_in);
                 for col in 0..cols {
-                    module.vec_znx_fill_uniform_source(50, size * 50, glwe.data_mut(), col, &mut source);
+                    module.vec_znx_fill_uniform_source(1, 50, size * 50, glwe.data_mut(), col, &mut source);
                 }
             }
         }
@@ -55,7 +55,7 @@ where
         let mut ggsw = GGSWCompressedToBackendMut::<BE>::to_backend_mut(ggsw);
         for row in 0..rows {
             for col in 0..cols {
-                module.vec_znx_fill_uniform_source(50, size * 50, ggsw.at_view_mut(row, col).data_mut(), 0, &mut source);
+                module.vec_znx_fill_uniform_source(1, 50, size * 50, ggsw.at_view_mut(row, col).data_mut(), 0, &mut source);
             }
         }
     }

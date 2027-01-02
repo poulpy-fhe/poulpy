@@ -27,10 +27,7 @@ use super::{
     primes::{Consts, mul_lazy, sel4},
     tables::{RingTables, Table},
 };
-use crate::{
-    runtime::{Binding, Cell, GpuBuf, GpuRuntime, Label, NttGeometry, Pair, Word, launch},
-    znx::Column,
-};
+use crate::runtime::{Binding, Cell, GpuBuf, GpuRuntime, Label, NttGeometry, Pair, Word, launch};
 
 /// Most stages of one launch.
 const MAX_TILE_STAGES: u32 = 12;
@@ -383,6 +380,10 @@ fn tile_pass<S: Cell, W: Word>(
     src_log_gap: u32,
     limb_magic: u32,
     limb_log: u32,
+    // The columns of each limb, and the words between two of them in each buffer, read with `columns` only.
+    cols: u32,
+    dst_step: u32,
+    src_step: u32,
     #[comptime] c: Consts,
     #[comptime] g: Tile,
     #[comptime] inverse: bool,
@@ -391,6 +392,9 @@ fn tile_pass<S: Cell, W: Word>(
     #[comptime] source: u32,
     // The source is embedded: `src_log_gap` is not zero. A source of the degree of the transform pays nothing for it.
     #[comptime] embeds: bool,
+    // The blocks of the batch are the columns of each limb, which do not follow each other from limb to limb in both
+    // buffers. Any other batch pays nothing for it.
+    #[comptime] columns: bool,
 ) {
     let mt = g.mt as usize;
     let ln = g.log_n as usize;
@@ -446,7 +450,13 @@ fn tile_pass<S: Cell, W: Word>(
         p = ((tile - row * (polys as usize >> 2usize)) << 2usize) + prime;
         active = prime < 4usize;
     }
-    let limb = p >> 2usize;
+    let mut limb = p >> 2usize;
+    let mut col = 0usize;
+    if comptime!(columns) {
+        let block = u32::cast_from(limb);
+        limb = usize::cast_from(block / cols);
+        col = usize::cast_from(block) - limb * cols as usize;
+    }
     let pi = u32::cast_from(p) & 3u32;
     let q = sel4(pi, c.q);
     let nq = sel4(pi, c.nq);
@@ -459,8 +469,12 @@ fn tile_pass<S: Cell, W: Word>(
     let column = ti - (block << lgs);
     let first = (block << (ln - g.first as usize)) + column;
     let tile_tb = (1usize << g.first as usize) + block;
-    let dbase = dst_base as usize + limb * (dst_stride as usize) + plane + first;
-    let sbase = src_base as usize + limb * (src_stride as usize);
+    let mut dbase = dst_base as usize + limb * (dst_stride as usize) + plane + first;
+    let mut sbase = src_base as usize + limb * (src_stride as usize);
+    if comptime!(columns) {
+        dbase += col * dst_step as usize;
+        sbase += col * src_step as usize;
+    }
     let mut toff = plane;
     if inverse {
         toff += 4usize << ln;
@@ -626,6 +640,30 @@ struct Span<'a> {
     binding: &'a Binding,
     base: u32,
     stride: u32,
+    /// Words between two columns.
+    step: u32,
+}
+
+impl<'a> From<&'a DftColumn> for Span<'a> {
+    fn from(column: &'a DftColumn) -> Self {
+        Self {
+            binding: &column.binding,
+            base: column.base,
+            stride: column.stride,
+            step: 4 * column.n as u32,
+        }
+    }
+}
+
+/// The batch of `limbs` limbs of `cols` columns, as the limbs of one column where the columns follow each other from
+/// limb to limb in both buffers.
+fn flatten(limbs: usize, cols: usize, dst: &mut Span<'_>, src: &mut Span<'_>) -> (usize, usize) {
+    let follows = |span: &Span<'_>| cols == 1 || span.stride as u64 == cols as u64 * span.step as u64;
+    if cols != 1 && follows(dst) && follows(src) {
+        (dst.stride, src.stride) = (dst.step, src.step);
+        return (limbs * cols, 1);
+    }
+    (limbs, cols)
 }
 
 /// The least tiles of a launch whose contiguous tiles of fewer than 32
@@ -649,10 +687,14 @@ fn launch<RT: GpuRuntime, S: Cell, W: Word>(
     mode: u32,
     source: u32,
     limbs: usize,
-    dst: Span<'_>,
-    src: Span<'_>,
+    cols: usize,
+    mut dst: Span<'_>,
+    mut src: Span<'_>,
     src_log_gap: u32,
 ) {
+    let (limbs, cols) = flatten(limbs, cols, &mut dst, &mut src);
+    // The kernel numbers the limbs of every column.
+    let limbs = limbs * cols;
     let polys = 4 * limbs;
     let tiles = polys << (tile.log_n - tile.mt);
     let tile = if tiles >= BUSY_TILES {
@@ -700,8 +742,11 @@ fn launch<RT: GpuRuntime, S: Cell, W: Word>(
             src_log_gap,
             limb_magic,
             limb_log,
+            cols as u32,
+            dst.step,
+            src.step,
         ];
-        [Consts::get(), tile, inverse, scale, mode, source, src_log_gap != 0]
+        [Consts::get(), tile, inverse, scale, mode, source, src_log_gap != 0, cols != 1]
     );
 }
 
@@ -720,16 +765,23 @@ fn passes(geometry: NttGeometry, log_n: u32, inverse: bool) -> Vec<Tile> {
     passes
 }
 
-/// `res[j] = dft(a[j])` for the first `limbs` limbs: the `i64` coefficients of
+/// `res[j] = dft(a[j])` for the first `limbs` limbs of every column: the `i64` coefficients of
 /// `a` are reduced by the first launch. A degree of `a` below the one of `res`
 /// transforms its image under `X -> X^(res.n / a.n)`.
-pub(crate) fn forward<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &DftColumn, a: &Column, limbs: usize) {
+pub(crate) fn forward<'a, RT: GpuRuntime>(
+    tables: RingTables<'_, RT>,
+    res: &DftColumn,
+    a: impl Into<crate::znx::Span<'a>>,
+    limbs: usize,
+) {
+    let crate::znx::Span { first: a, count, step } = a.into();
+    assert!(count == res.cols, "transform between different column counts");
     assert!(
         a.n.is_power_of_two() && res.n.is_multiple_of(a.n),
         "transform from a degree not dividing its own"
     );
     assert!(a.words == 1 && limbs <= res.size.min(a.size));
-    if limbs == 0 {
+    if limbs == 0 || count == 0 {
         return;
     }
     let log_n = res.n.ilog2();
@@ -743,31 +795,24 @@ pub(crate) fn forward<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &DftColum
     for (index, &tile) in passes.iter().enumerate() {
         let last = index + 1 == passes.len();
         let mode = if last { STORE_FORWARD } else { STORE_LAZY };
-        let dst = Span {
-            binding: &res.binding,
-            base: res.base,
-            stride: res.stride,
-        };
+        let dst = Span::from(res);
         if index == 0 {
             let src = Span {
                 binding: &a.binding,
                 base: a.base,
                 stride: a.stride,
+                step,
             };
             let log_gap = (res.n / a.n).trailing_zeros();
             if RT::native_words() {
-                launch::<RT, u64, u64>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
+                launch::<RT, u64, u64>(&table, tile, false, false, mode, load, limbs, count, dst, src, log_gap);
             } else {
                 // The source may share the allocation of the destination, which WebGPU binds once, as one type.
-                launch::<RT, u32, Pair>(&table, tile, false, false, mode, load, limbs, dst, src, log_gap);
+                launch::<RT, u32, Pair>(&table, tile, false, false, mode, load, limbs, count, dst, src, log_gap);
             }
         } else {
-            let src = Span {
-                binding: &res.binding,
-                base: res.base,
-                stride: res.stride,
-            };
-            launch::<RT, u32, u64>(&table, tile, false, false, mode, SOURCE_RESIDUES, limbs, dst, src, 0);
+            let src = Span::from(res);
+            launch::<RT, u32, u64>(&table, tile, false, false, mode, SOURCE_RESIDUES, limbs, count, dst, src, 0);
         }
     }
 }
@@ -792,7 +837,7 @@ pub(crate) fn inverse_tail<RT: GpuRuntime>(tables: RingTables<'_, RT>, dst: &Dft
 }
 
 /// `dst[j] = idft(src[j])` in the negacyclic basis for the first `limbs`
-/// limbs. `dst` may be `src` itself; otherwise `src` is left unchanged.
+/// limbs of every column. `dst` may be `src` itself; otherwise `src` is left unchanged.
 pub(crate) fn inverse<RT: GpuRuntime>(tables: RingTables<'_, RT>, dst: &DftColumn, src: &DftColumn, limbs: usize) {
     inverse_from::<RT>(tables, dst, src, limbs, 0);
 }
@@ -800,7 +845,8 @@ pub(crate) fn inverse<RT: GpuRuntime>(tables: RingTables<'_, RT>, dst: &DftColum
 fn inverse_from<RT: GpuRuntime>(tables: RingTables<'_, RT>, dst: &DftColumn, src: &DftColumn, limbs: usize, skip: usize) {
     assert!(dst.n == src.n, "transform between different degrees");
     assert!(limbs <= dst.size.min(src.size));
-    if limbs == 0 {
+    assert!(dst.cols == src.cols, "transform between different column counts");
+    if limbs == 0 || dst.cols == 0 {
         return;
     }
     let table = tables.of(dst.n);
@@ -816,16 +862,9 @@ fn inverse_from<RT: GpuRuntime>(tables: RingTables<'_, RT>, dst: &DftColumn, src
             if last { STORE_INVERSE } else { STORE_LAZY },
             SOURCE_RESIDUES,
             limbs,
-            Span {
-                binding: &dst.binding,
-                base: dst.base,
-                stride: dst.stride,
-            },
-            Span {
-                binding: &from.binding,
-                base: from.base,
-                stride: from.stride,
-            },
+            dst.cols,
+            Span::from(dst),
+            Span::from(from),
             0,
         );
     }

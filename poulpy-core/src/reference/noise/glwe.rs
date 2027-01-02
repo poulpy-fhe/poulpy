@@ -74,7 +74,7 @@ where
     }
     {
         let mut pt_have_backend = pt_have.to_backend_mut();
-        module.vec_znx_sub_assign(&mut pt_have_backend.data, 0, &pt_want_backend.data, 0);
+        module.vec_znx_sub_assign(1, &mut pt_have_backend.data, 0, &pt_want_backend.data, 0);
     }
     let pt_base2k = pt_have.base2k();
     module.glwe_normalize_assign(&mut pt_have, &mut scratch_1);
@@ -156,9 +156,10 @@ where
     A: GLWEInfos,
 {
     let lvl_0: usize = module.glwe_plaintext_bytes_of_from_infos(infos);
-    let lvl_1: usize = module
-        .glwe_normalize_tmp_bytes()
-        .max(glwe_decrypt_body_tmp_bytes::<M, _>(module, infos));
+    let lvl_1: usize =
+        module
+            .glwe_normalize_tmp_bytes()
+            .max(glwe_decrypt_body_tmp_bytes::<M, _>(module, infos, infos.rank().into()));
 
     lvl_0 + lvl_1
 }

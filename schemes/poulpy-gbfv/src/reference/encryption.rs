@@ -182,6 +182,7 @@ pub trait GBFVEncryptionReference<BE: Backend<ZnxWord = i64>> {
             let x = GLWEToBackendRef::<BE>::to_backend_ref(&x);
             let mut pt = GLWEToBackendMut::<BE>::to_backend_mut(pt);
             self.vec_znx_normalize(
+                1,
                 pt.data_mut(),
                 pt_base2k,
                 pt_k,

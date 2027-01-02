@@ -19,7 +19,7 @@ use crate::{
 /// Writes each column of `a` into `res` at the degree of `res`: `X -> X^(N_res / N_a)`
 /// when it is larger, the coefficients at multiples of the ratio when it is smaller.
 /// `res` keeps the canonical flag of `a`.
-pub(crate) fn glwe_switch_degree_derived<BE, R, A>(module: &Module<BE>, res: &mut R, a: &A)
+pub fn glwe_switch_degree_derived<BE, R, A>(module: &Module<BE>, res: &mut R, a: &A)
 where
     BE: GLWECIConversionImpl,
     R: GLWEToBackendMut<BE> + GLWEInfos,
@@ -30,9 +30,8 @@ where
     res.set_canonical(a.is_canonical());
     let mut res = res.to_backend_mut();
     let a = a.to_backend_ref();
-    for col in 0..res.rank().as_usize() + 1 {
-        BE::vec_znx_switch_ring(module, &mut res.data, col, &a.data, col);
-    }
+    let cols = res.rank().as_usize() + 1;
+    BE::vec_znx_switch_ring(module, cols, &mut res.data, 0, &a.data, 0);
 }
 
 /// Refuses, before `sk_ci` is embedded into the scratch, what the nested embedding and switching-key encryption refuse.

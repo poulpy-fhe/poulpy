@@ -30,13 +30,16 @@ macro_rules! hal_impl_vec_znx_dft {
 
         fn vec_znx_dft_automorphism_with_plan(
             module: &Module<Self>,
+            cols: usize,
             plan: &Self::AutomorphismPlan,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             a_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_automorphism_with_plan_default(module, plan, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                <Self as $defaults<$ring>>::vec_znx_dft_automorphism_with_plan_default(module, plan, res, res_col, a, a_col)
+            });
         }
     };
 }
@@ -47,6 +50,7 @@ macro_rules! __hal_impl_vec_znx_dft_common {
     ($defaults:ident, $ring:ty) => {
         fn vec_znx_dft_apply(
             module: &Module<Self>,
+            cols: usize,
             step: usize,
             offset: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
@@ -54,7 +58,13 @@ macro_rules! __hal_impl_vec_znx_dft_common {
             a: &poulpy_hal::layouts::VecZnxBackendRef<'_, Self, $ring>,
             a_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_apply_default(module, step, offset, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    <Self as $defaults<$ring>>::vec_znx_dft_apply_default(module, step, offset, res, res_col, a, a_col)
+                },
+            );
         }
 
         fn vec_znx_idft_apply_tmp_bytes(module: &Module<Self>) -> usize {
@@ -63,18 +73,26 @@ macro_rules! __hal_impl_vec_znx_dft_common {
 
         fn vec_znx_idft_apply(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             a_col: usize,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            let mut scratch = scratch.borrow();
-            <Self as $defaults<$ring>>::vec_znx_idft_apply_default(module, res, res_col, a, a_col, &mut scratch);
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    let mut scratch = scratch.borrow();
+                    <Self as $defaults<$ring>>::vec_znx_idft_apply_default(module, res, res_col, a, a_col, &mut scratch);
+                },
+            );
         }
 
         fn vec_znx_dft_add(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
@@ -82,21 +100,33 @@ macro_rules! __hal_impl_vec_znx_dft_common {
             b: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             b_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_add_default(module, res, res_col, a, a_col, b, b_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+                |[res_col, a_col, b_col]| {
+                    <Self as $defaults<$ring>>::vec_znx_dft_add_default(module, res, res_col, a, a_col, b, b_col)
+                },
+            );
         }
 
         fn vec_znx_dft_add_assign(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             a_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_add_assign_default(module, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| <Self as $defaults<$ring>>::vec_znx_dft_add_assign_default(module, res, res_col, a, a_col),
+            );
         }
 
         fn vec_znx_dft_sub(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
@@ -104,31 +134,50 @@ macro_rules! __hal_impl_vec_znx_dft_common {
             b: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             b_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_sub_default(module, res, res_col, a, a_col, b, b_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+                |[res_col, a_col, b_col]| {
+                    <Self as $defaults<$ring>>::vec_znx_dft_sub_default(module, res, res_col, a, a_col, b, b_col)
+                },
+            );
         }
 
         fn vec_znx_dft_sub_assign(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             a_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_sub_assign_default(module, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| <Self as $defaults<$ring>>::vec_znx_dft_sub_assign_default(module, res, res_col, a, a_col),
+            );
         }
 
         fn vec_znx_dft_sub_negate_assign(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             a_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_sub_negate_assign_default(module, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    <Self as $defaults<$ring>>::vec_znx_dft_sub_negate_assign_default(module, res, res_col, a, a_col)
+                },
+            );
         }
 
         fn vec_znx_dft_copy(
             module: &Module<Self>,
+            cols: usize,
             step: usize,
             offset: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
@@ -136,15 +185,24 @@ macro_rules! __hal_impl_vec_znx_dft_common {
             a: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Self, $ring>,
             a_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_copy_default(module, step, offset, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    <Self as $defaults<$ring>>::vec_znx_dft_copy_default(module, step, offset, res, res_col, a, a_col)
+                },
+            );
         }
 
         fn vec_znx_dft_zero(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
         ) {
-            <Self as $defaults<$ring>>::vec_znx_dft_zero_default(module, res, res_col)
+            ::poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+                <Self as $defaults<$ring>>::vec_znx_dft_zero_default(module, res, res_col)
+            });
         }
 
         fn vec_znx_dft_automorphism_add_with_plan_tmp_bytes(_module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -154,6 +212,7 @@ macro_rules! __hal_impl_vec_znx_dft_common {
         #[allow(clippy::too_many_arguments)]
         fn vec_znx_dft_automorphism_add_with_plan(
             module: &Module<Self>,
+            cols: usize,
             plan: &Self::AutomorphismPlan,
             res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
@@ -162,7 +221,15 @@ macro_rules! __hal_impl_vec_znx_dft_common {
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
             let _ = scratch;
-            <Self as $defaults<$ring>>::vec_znx_dft_automorphism_add_with_plan_default(module, plan, res, res_col, a, a_col)
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    <Self as $defaults<$ring>>::vec_znx_dft_automorphism_add_with_plan_default(
+                        module, plan, res, res_col, a, a_col,
+                    )
+                },
+            );
         }
     };
 }

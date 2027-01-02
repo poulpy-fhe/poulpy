@@ -1046,6 +1046,7 @@ impl<D: Data + Sync, T: UnsignedInteger> FheUint<D, T, i64> {
         BE::wipe_view(zero.to_backend_mut().data_mut().data_mut());
         BE::wipe_view(one.to_backend_mut().data_mut().data_mut());
         module.borrow().vec_znx_add_assign(
+            1,
             one.to_backend_mut().data_mut(),
             0,
             &vec_znx_backend_ref::<BE, Standard>(&other.packing_unit),

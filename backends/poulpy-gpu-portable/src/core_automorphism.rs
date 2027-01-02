@@ -104,6 +104,7 @@ fn product<RT: GpuRuntime, Rg: Ring>(
         .take_vec_znx_dft_scratch::<Rg>(res_dft.n(), a.rank().as_usize(), operand);
     gglwe_gadget_dft_apply(
         module,
+        a.rank().as_usize(),
         &mut a_dft,
         0,
         a.data(),

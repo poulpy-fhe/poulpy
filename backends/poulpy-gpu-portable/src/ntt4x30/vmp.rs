@@ -56,6 +56,7 @@ impl Pmat {
             stride: (4 * self.n) as u32,
             n: self.n,
             size: self.rows * self.cols_in * self.cols_out * self.size,
+            cols: 1,
         }
     }
 }
@@ -551,6 +552,7 @@ pub(crate) fn digit_product<RT: GpuRuntime>(
                 stride: block as u32,
                 n,
                 size: res.size * pmat.cols_out,
+                cols: 1,
             };
             super::combine::<RT>(&all, all.size, super::DftTerm::zero(&all), super::DftTerm::zero(&all));
         }

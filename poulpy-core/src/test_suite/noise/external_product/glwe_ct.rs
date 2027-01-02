@@ -88,6 +88,7 @@ where
 
             // Random input plaintext
             module.vec_znx_fill_uniform_source(
+                1,
                 in_base2k,
                 pt_in.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_in.data),
@@ -148,6 +149,7 @@ where
             );
 
             module.vec_znx_rotate_assign(
+                1,
                 k as i64,
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_in.data),
                 0,
@@ -236,6 +238,7 @@ where
 
             // Random input plaintext
             module.vec_znx_fill_uniform_source(
+                1,
                 out_base2k,
                 pt_want.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_want.data),
@@ -295,6 +298,7 @@ where
             );
 
             module.vec_znx_rotate_assign(
+                1,
                 k as i64,
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_want.data),
                 0,

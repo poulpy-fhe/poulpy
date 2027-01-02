@@ -408,9 +408,24 @@ fn roundtrip_at_word_limits<R: Ring>(n: usize) {
     let input = upload_vec_znx::<Gpu, R>(&host);
     let mut dft = module.vec_znx_dft_alloc::<R>(n, 1, 2);
     let mut big = module.vec_znx_big_alloc::<R>(n, 1, 2);
-    module.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), 0, &vec_znx_backend_ref::<Gpu, R>(&input), 0);
+    module.vec_znx_dft_apply(
+        1,
+        1,
+        0,
+        &mut dft.to_backend_mut(),
+        0,
+        &vec_znx_backend_ref::<Gpu, R>(&input),
+        0,
+    );
     let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_apply_tmp_bytes());
-    module.vec_znx_idft_apply(&mut big.to_backend_mut(), 0, &dft.to_backend_ref(), 0, &mut scratch.arena());
+    module.vec_znx_idft_apply(
+        1,
+        &mut big.to_backend_mut(),
+        0,
+        &dft.to_backend_ref(),
+        0,
+        &mut scratch.arena(),
+    );
     let got: Vec<i128> = bytemuck::pod_collect_to_vec(&<Gpu as Backend>::to_host_bytes(big.data()));
     for limb in 0..2 {
         for (i, &want) in host.at(0, limb).iter().enumerate() {
@@ -490,6 +505,25 @@ backend_test_suite! {
     ring_free_tests = {
         test_vec_znx_mul_xp_minus_one_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_derived,
         test_vec_znx_mul_xp_minus_one_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_assign_derived,
+    }
+}
+
+backend_test_suite! {
+    mod columns,
+    backend = super::Gpu,
+    params = TestParams { size: 1 << 13, base2k: 50, n: 8 },
+    tests = {
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
+    },
+    ring_free_tests = {
+        test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
     }
 }
 
@@ -618,6 +652,22 @@ backend_test_suite! {
         test_cnv_apply_dft_sum_derived => poulpy_hal::test_suite::derived::test_cnv_apply_dft_sum_derived,
         test_cnv_pairwise_apply_dft_derived => poulpy_hal::test_suite::derived::test_cnv_pairwise_apply_dft_derived,
         test_cnv_by_const_apply_add_derived => poulpy_hal::test_suite::derived::test_cnv_by_const_apply_add_derived,
+    }
+}
+
+backend_test_suite! {
+    mod ci_columns,
+    backend = super::Gpu,
+    ring = ::poulpy_hal::layouts::ConjugateInvariant,
+    params = TestParams { size: 1 << 13, base2k: 50, n: 8 },
+    tests = {
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
     }
 }
 

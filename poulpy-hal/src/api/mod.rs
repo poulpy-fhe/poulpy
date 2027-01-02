@@ -176,6 +176,17 @@
 //! in matrix and multi-column operations; preserved columns are stated in
 //! the definition.
 //!
+//! An operation that takes `cols` acts on that many consecutive columns in
+//! one call, and its contract states one of them: column `0 <= c < cols` of
+//! the call is the definition with `c` added to every column index it names,
+//! or `c` times the step where the operand takes one (`a_step`, `b_step`;
+//! step 0 reads the same column each time). The preserved columns are those
+//! outside the range, and the scratch requirement does not depend on `cols`.
+//! Every column is checked before the first write, and `cols = 0` changes
+//! nothing. A list `witnesses` holds the witness of each column in turn, or is
+//! empty, and a `source` gives the seed of each column in increasing order.
+//! A definition that names `cols` states the whole call.
+//!
 //! # Mutation classes
 //!
 //! - Out-of-place operations write a distinct destination from input objects.

@@ -2,7 +2,7 @@
 //! equals the same operation applied to a dense copy of the window, and
 //! leaves everything outside the window untouched.
 
-use crate::test_suite::{PoisonedArena, poisoned_arena};
+use crate::test_suite::{PoisonedArena, poisoned_arena, source_of_seed};
 use crate::{
     AlignedBuf,
     api::{
@@ -118,17 +118,19 @@ where
             for col in 0..cols {
                 match op {
                     0 => {
-                        module.vec_znx_zero(&mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape), col);
-                        module.vec_znx_zero(&mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be), col);
+                        module.vec_znx_zero(1, &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape), col);
+                        module.vec_znx_zero(1, &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be), col);
                     }
                     1 => {
                         module.vec_znx_copy(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&a_be).with_shape(shape),
                             col,
                         );
                         module.vec_znx_copy(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&am_be),
@@ -137,6 +139,7 @@ where
                     }
                     2 => {
                         module.vec_znx_add(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&a_be).with_shape(shape),
@@ -145,6 +148,7 @@ where
                             col,
                         );
                         module.vec_znx_add(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&am_be),
@@ -155,6 +159,7 @@ where
                     }
                     3 => {
                         module.vec_znx_sub(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&a_be).with_shape(shape),
@@ -163,6 +168,7 @@ where
                             col,
                         );
                         module.vec_znx_sub(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&am_be),
@@ -173,12 +179,14 @@ where
                     }
                     4 => {
                         module.vec_znx_negate(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&a_be).with_shape(shape),
                             col,
                         );
                         module.vec_znx_negate(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                             col,
                             &vec_znx_backend_ref::<BE, Rg>(&am_be),
@@ -189,6 +197,7 @@ where
                         let k = shape.size() * base2k - 1;
                         let seed = source.new_public_seed();
                         module.vec_znx_fill_uniform_source(
+                            1,
                             base2k,
                             k,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
@@ -196,6 +205,7 @@ where
                             &mut module.source(*seed.as_bytes()),
                         );
                         module.vec_znx_fill_uniform_source(
+                            1,
                             base2k,
                             k,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
@@ -212,20 +222,22 @@ where
                         ] {
                             let seed = source.new_private_seed();
                             module.vec_znx_add_noise(
+                                1,
                                 base2k,
                                 k,
                                 &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                                 col,
                                 noise,
-                                &seed,
+                                &mut source_of_seed(&seed),
                             );
                             module.vec_znx_add_noise(
+                                1,
                                 base2k,
                                 k,
                                 &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                                 col,
                                 noise,
-                                &seed,
+                                &mut source_of_seed(&seed),
                             );
                         }
                     }
@@ -275,6 +287,7 @@ where
     let rotate_panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         module.vec_znx_rotate(
             1,
+            1,
             &mut vec_znx_backend_mut::<BE, Standard>(&mut res_be).with_shape(shape),
             0,
             &vec_znx_backend_ref::<BE, Standard>(&a_be).with_shape(shape),
@@ -289,6 +302,7 @@ where
 
     let automorphism_panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         module.vec_znx_automorphism(
+            1,
             5,
             &mut vec_znx_backend_mut::<BE, Standard>(&mut res_be).with_shape(shape),
             0,
@@ -305,6 +319,7 @@ where
     let mut dft = module.vec_znx_dft_alloc(params.n, cols, size);
     let dft_panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         module.vec_znx_dft_apply(
+            1,
             1,
             0,
             &mut dft.to_backend_mut(),
@@ -336,6 +351,7 @@ where
 
     let add_into_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         module.vec_znx_add(
+            1,
             &mut vec_znx_backend_mut::<BE, Standard>(&mut res_be).with_shape(shape),
             0,
             &vec_znx_backend_ref::<BE, Standard>(&a_be).with_shape(shape),
@@ -387,7 +403,13 @@ where
             let mut seed_be = module.vec_znx_alloc(n, cols, size);
             module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut seed_be, &mut source);
             for col in 0..cols {
-                module.vec_znx_big_from_small(&mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&seed_be), col);
+                module.vec_znx_big_from_small(
+                    1,
+                    &mut big.to_backend_mut(),
+                    col,
+                    &vec_znx_backend_ref::<BE, Rg>(&seed_be),
+                    col,
+                );
             }
         }
         let (seed_a, seed_b, seed_r) = (
@@ -404,18 +426,21 @@ where
 
         for col in 0..cols {
             module.vec_znx_big_from_small(
+                1,
                 &mut big_a.to_backend_mut().with_shape(shape),
                 col,
                 &vec_znx_backend_ref::<BE, Rg>(&a_be).with_shape(shape),
                 col,
             );
             module.vec_znx_big_from_small(
+                1,
                 &mut big_b.to_backend_mut().with_shape(shape),
                 col,
                 &vec_znx_backend_ref::<BE, Rg>(&b_be).with_shape(shape),
                 col,
             );
             module.vec_znx_big_add(
+                1,
                 &mut big_r.to_backend_mut().with_shape(shape),
                 col,
                 &big_a.to_backend_ref().with_shape(shape),
@@ -424,6 +449,7 @@ where
                 col,
             );
             module.vec_znx_big_sub(
+                1,
                 &mut big_a.to_backend_mut().with_shape(shape),
                 col,
                 &big_r.to_backend_ref().with_shape(shape),
@@ -432,15 +458,29 @@ where
                 col,
             );
             module.vec_znx_big_negate(
+                1,
                 &mut big_b.to_backend_mut().with_shape(shape),
                 col,
                 &big_a.to_backend_ref().with_shape(shape),
                 col,
             );
 
-            module.vec_znx_big_from_small(&mut big_am.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&am_be), col);
-            module.vec_znx_big_from_small(&mut big_bm.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&bm_be), col);
+            module.vec_znx_big_from_small(
+                1,
+                &mut big_am.to_backend_mut(),
+                col,
+                &vec_znx_backend_ref::<BE, Rg>(&am_be),
+                col,
+            );
+            module.vec_znx_big_from_small(
+                1,
+                &mut big_bm.to_backend_mut(),
+                col,
+                &vec_znx_backend_ref::<BE, Rg>(&bm_be),
+                col,
+            );
             module.vec_znx_big_add(
+                1,
                 &mut big_rm.to_backend_mut(),
                 col,
                 &big_am.to_backend_ref(),
@@ -449,6 +489,7 @@ where
                 col,
             );
             module.vec_znx_big_sub(
+                1,
                 &mut big_am.to_backend_mut(),
                 col,
                 &big_rm.to_backend_ref(),
@@ -456,7 +497,7 @@ where
                 &big_bm.to_backend_ref(),
                 col,
             );
-            module.vec_znx_big_negate(&mut big_bm.to_backend_mut(), col, &big_am.to_backend_ref(), col);
+            module.vec_znx_big_negate(1, &mut big_bm.to_backend_mut(), col, &big_am.to_backend_ref(), col);
             // A noise draw is defined at a power-of-two degree only.
             if shape.n().is_power_of_two() {
                 let k = shape.size() * base2k - 1;
@@ -466,8 +507,24 @@ where
                     Noise::Uniform { bits: k - 1 },
                 ] {
                     let seed = source.new_private_seed();
-                    module.vec_znx_big_add_noise(base2k, k, &mut big_r.to_backend_mut().with_shape(shape), col, noise, &seed);
-                    module.vec_znx_big_add_noise(base2k, k, &mut big_rm.to_backend_mut(), col, noise, &seed);
+                    module.vec_znx_big_add_noise(
+                        1,
+                        base2k,
+                        k,
+                        &mut big_r.to_backend_mut().with_shape(shape),
+                        col,
+                        noise,
+                        &mut source_of_seed(&seed),
+                    );
+                    module.vec_znx_big_add_noise(
+                        1,
+                        base2k,
+                        k,
+                        &mut big_rm.to_backend_mut(),
+                        col,
+                        noise,
+                        &mut source_of_seed(&seed),
+                    );
                 }
             }
         }
@@ -574,6 +631,7 @@ pub fn test_vec_znx_window_normalize_ops<BE: crate::test_suite::TestBackend<Rg>,
                     }
                     match op {
                         0 => both!(|r, a| module.vec_znx_normalize(
+                            1,
                             &mut r,
                             base2k,
                             res_k_inter,
@@ -585,6 +643,7 @@ pub fn test_vec_znx_window_normalize_ops<BE: crate::test_suite::TestBackend<Rg>,
                             &mut normalize_arena().arena()
                         )),
                         1 => both!(|r, a| module.vec_znx_normalize(
+                            1,
                             &mut r,
                             cross_base2k,
                             res_k_cross,
@@ -597,6 +656,7 @@ pub fn test_vec_znx_window_normalize_ops<BE: crate::test_suite::TestBackend<Rg>,
                         )),
                         2 => {
                             both!(|r, _a| module.vec_znx_normalize_assign(
+                                1,
                                 base2k,
                                 res_k_inter,
                                 0,
@@ -605,14 +665,14 @@ pub fn test_vec_znx_window_normalize_ops<BE: crate::test_suite::TestBackend<Rg>,
                                 &mut normalize_arena().arena()
                             ))
                         }
-                        3 => both!(|r, a| module.vec_znx_lsh(base2k, k, &mut r, col, &a, col, &mut lsh_arena().arena())),
-                        4 => both!(|r, a| module.vec_znx_rsh(base2k, k, &mut r, col, &a, col, &mut rsh_arena().arena())),
-                        5 => both!(|r, a| module.vec_znx_lsh_add(base2k, k, &mut r, col, &a, col, &mut lsh_arena().arena())),
-                        6 => both!(|r, a| module.vec_znx_rsh_add(base2k, k, &mut r, col, &a, col, &mut rsh_arena().arena())),
-                        7 => both!(|r, a| module.vec_znx_lsh_sub(base2k, k, &mut r, col, &a, col, &mut lsh_arena().arena())),
-                        8 => both!(|r, a| module.vec_znx_rsh_sub(base2k, k, &mut r, col, &a, col, &mut rsh_arena().arena())),
-                        9 => both!(|r, _a| module.vec_znx_lsh_assign(base2k, k, &mut r, col, &mut lsh_arena().arena())),
-                        _ => both!(|r, _a| module.vec_znx_rsh_assign(base2k, k, &mut r, col, &mut rsh_arena().arena())),
+                        3 => both!(|r, a| module.vec_znx_lsh(1, base2k, k, &mut r, col, &a, col, &mut lsh_arena().arena())),
+                        4 => both!(|r, a| module.vec_znx_rsh(1, base2k, k, &mut r, col, &a, col, &mut rsh_arena().arena())),
+                        5 => both!(|r, a| module.vec_znx_lsh_add(1, base2k, k, &mut r, col, &a, col, &mut lsh_arena().arena())),
+                        6 => both!(|r, a| module.vec_znx_rsh_add(1, base2k, k, &mut r, col, &a, col, &mut rsh_arena().arena())),
+                        7 => both!(|r, a| module.vec_znx_lsh_sub(1, base2k, k, &mut r, col, &a, col, &mut lsh_arena().arena())),
+                        8 => both!(|r, a| module.vec_znx_rsh_sub(1, base2k, k, &mut r, col, &a, col, &mut rsh_arena().arena())),
+                        9 => both!(|r, _a| module.vec_znx_lsh_assign(1, base2k, k, &mut r, col, &mut lsh_arena().arena())),
+                        _ => both!(|r, _a| module.vec_znx_rsh_assign(1, base2k, k, &mut r, col, &mut rsh_arena().arena())),
                     }
                 }
 
@@ -661,15 +721,28 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
             let mut big_a = VecZnxBigOwned::<BE, Rg>::alloc(n, cols, size);
             let mut big_am = VecZnxBigOwned::<BE, Rg>::alloc(shape.n(), cols, wsize);
             for col in 0..cols {
-                module.vec_znx_big_from_small(&mut big_a.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&a_be), col);
-                module.vec_znx_big_from_small(&mut big_am.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&am_be), col);
+                module.vec_znx_big_from_small(
+                    1,
+                    &mut big_a.to_backend_mut(),
+                    col,
+                    &vec_znx_backend_ref::<BE, Rg>(&a_be),
+                    col,
+                );
+                module.vec_znx_big_from_small(
+                    1,
+                    &mut big_am.to_backend_mut(),
+                    col,
+                    &vec_znx_backend_ref::<BE, Rg>(&am_be),
+                    col,
+                );
             }
             let mut rm_be = upload_vec_znx::<BE, Rg>(&rm);
             // Only column 1 receives the sum. Seed column 0 with unrelated data.
             let mut sum = VecZnxBigOwned::<BE, Rg>::alloc(shape.n(), cols, wsize);
-            module.vec_znx_big_from_small(&mut sum.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&rm_be), 0);
+            module.vec_znx_big_from_small(1, &mut sum.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&rm_be), 0);
             for col in 0..cols {
                 module.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut res_be).with_shape(shape),
                     base2k,
                     res_k,
@@ -678,10 +751,13 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                     &big_a.to_backend_ref().with_shape(shape),
                     base2k,
                     col,
-                    (col == 1).then(|| RoundingWitness::Sum(sum.to_backend_mut(), 1)),
+                    (col == 1)
+                        .then(|| RoundingWitness::Sum(sum.to_backend_mut(), 1))
+                        .as_mut_slice(),
                     &mut scratch.arena(),
                 );
                 module.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut rm_be),
                     base2k,
                     res_k,
@@ -690,12 +766,12 @@ pub fn test_vec_znx_big_window_normalize<BE: crate::test_suite::TestBackend<Rg>,
                     &big_am.to_backend_ref(),
                     base2k,
                     col,
-                    None,
+                    &mut [],
                     &mut scratch.arena(),
                 );
             }
             let marker = upload_vec_znx::<BE, Rg>(&rm);
-            module.vec_znx_big_from_small(&mut big_am.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&marker), 0);
+            module.vec_znx_big_from_small(1, &mut big_am.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&marker), 0);
             assert!(
                 BE::to_host_bytes(sum.data()) == BE::to_host_bytes(big_am.data()),
                 "wrong sum for {w:?}"

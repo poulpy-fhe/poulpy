@@ -288,7 +288,7 @@ where
     let (mut prod0, arena) = scratch.borrow().take_vec_znx_dft_scratch(module.n(), cols, prod_size);
     let (mut acc0, mut work0) = arena.take_vec_znx_dft_scratch(module.n(), cols, lazy_size);
     for col in 0..cols {
-        module.vec_znx_dft_zero(&mut acc0, col);
+        module.vec_znx_dft_zero(1, &mut acc0, col);
     }
     for (g, key) in giant_keys.iter().enumerate() {
         P::accumulate_giant_prod(module, offset_hi, &mut prod0, lhs, &rhs.giant_steps[g], &mut work0);
@@ -296,7 +296,7 @@ where
             let (mut bucket, mut bucket_work) = work0.borrow().take_vec_znx_dft_scratch(module.n(), cols, prod_size);
             P::accumulate_giant_prod(module, offset_hi, &mut bucket, lhs, &rhs.giant_steps[g], &mut bucket_work);
             for col in 0..cols {
-                module.vec_znx_dft_add_assign(&mut prod0, col, &bucket.to_backend_ref(), col);
+                module.vec_znx_dft_add_assign(1, &mut prod0, col, &bucket.to_backend_ref(), col);
             }
         }
         finish_giant(
@@ -347,7 +347,7 @@ fn finish_giant(
     let Some(key) = key else {
         let prod = VecZnxDft::from_shape(&**prod.data(), prod.shape());
         for col in 0..acc.cols() {
-            module.vec_znx_dft_add_assign(acc, col, &prod, col);
+            module.vec_znx_dft_add_assign(1, acc, col, &prod, col);
         }
         return;
     };
@@ -364,6 +364,7 @@ fn finish_giant(
         let (mut small, mut work) = arena.borrow().take_vec_znx_scratch(module.n(), 1, mask_size);
         for col in 1..acc.cols() {
             module.vec_znx_idft_normalize(
+                1,
                 &mut small,
                 base,
                 mask_size * base,
@@ -373,11 +374,12 @@ fn finish_giant(
                 col,
                 base,
                 None,
-                None,
+                &mut [],
                 &mut work,
             );
             gglwe_gadget_dft_apply(
                 module,
+                1,
                 &mut a_dft,
                 col - 1,
                 &small.to_backend_ref(),

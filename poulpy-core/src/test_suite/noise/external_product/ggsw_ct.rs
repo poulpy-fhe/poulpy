@@ -87,10 +87,11 @@ where
             let mut source_xa: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_in),
                 0,
                 Distribution::TernaryProb(0.5),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             let k: usize = 1;
@@ -145,7 +146,7 @@ where
 
             {
                 let mut pt_in_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Standard>(&mut pt_in);
-                module.vec_znx_rotate_assign(k as i64, &mut pt_in_as_vec, 0, &mut scratch.borrow());
+                module.vec_znx_rotate_assign(1, k as i64, &mut pt_in_as_vec, 0, &mut scratch.borrow());
             }
 
             let var_key_err_body: f64 = DEFAULT_SIGMA_XE * DEFAULT_SIGMA_XE;
@@ -238,10 +239,11 @@ where
             let mut source_xa: Source = module.source([0u8; 32]);
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_in),
                 0,
                 Distribution::TernaryProb(0.5),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             let k: usize = 1;
@@ -295,7 +297,7 @@ where
 
             {
                 let mut pt_in_as_vec = crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Standard>(&mut pt_in);
-                module.vec_znx_rotate_assign(k as i64, &mut pt_in_as_vec, 0, &mut scratch.borrow());
+                module.vec_znx_rotate_assign(1, k as i64, &mut pt_in_as_vec, 0, &mut scratch.borrow());
             }
 
             let var_key_err_body: f64 = DEFAULT_SIGMA_XE * DEFAULT_SIGMA_XE;

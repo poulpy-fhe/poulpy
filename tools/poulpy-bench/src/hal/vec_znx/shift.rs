@@ -32,9 +32,7 @@ where
 
     bencher.iter(|| {
         let mut b = vec_znx_backend_mut::<B, Standard>(&mut b);
-        for i in 0..sweep.cols {
-            module.vec_znx_lsh_assign(base2k, base2k - 1, &mut b, i, &mut scratch.borrow());
-        }
+        module.vec_znx_lsh_assign(sweep.cols, base2k, base2k - 1, &mut b, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -60,9 +58,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_lsh(base2k, base2k - 1, &mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_lsh(sweep.cols, base2k, base2k - 1, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -86,9 +82,7 @@ where
 
     bencher.iter(|| {
         let mut b = vec_znx_backend_mut::<B, Standard>(&mut b);
-        for i in 0..sweep.cols {
-            module.vec_znx_rsh_assign(base2k, base2k - 1, &mut b, i, &mut scratch.borrow());
-        }
+        module.vec_znx_rsh_assign(sweep.cols, base2k, base2k - 1, &mut b, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -114,9 +108,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_rsh(base2k, base2k - 1, &mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_rsh(sweep.cols, base2k, base2k - 1, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -143,9 +135,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_lsh_add(base2k, base2k - 1, &mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_lsh_add(sweep.cols, base2k, base2k - 1, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -172,9 +162,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_lsh_sub(base2k, base2k - 1, &mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_lsh_sub(sweep.cols, base2k, base2k - 1, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -201,9 +189,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_rsh_add(base2k, base2k - 1, &mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_rsh_add(sweep.cols, base2k, base2k - 1, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -230,9 +216,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_rsh_sub(base2k, base2k - 1, &mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_rsh_sub(sweep.cols, base2k, base2k - 1, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });

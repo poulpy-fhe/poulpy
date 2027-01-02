@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::layouts::{
     Backend, Ring, RoundingWitness, ScratchArena, Standard, VecZnxBackendMut, VecZnxBackendRef, VecZnxBigBackendMut,
     VecZnxDftBackendMut, VecZnxDftBackendRef, VecZnxDftOwned,
@@ -36,7 +38,7 @@ pub trait VecZnxDftBytesOf {
 /// Forward DFT of selected limbs of a coefficient-domain vector.
 ///
 /// ```text
-/// op         vec_znx_dft_apply(step, offset, res, res_col, a, a_col)
+/// op         vec_znx_dft_apply(cols, step, offset, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = a[a_col,offset + j * step]; other columns of res are unchanged
@@ -46,7 +48,34 @@ pub trait VecZnxDftBytesOf {
 /// ```
 pub trait VecZnxDftApply<B: Backend, Rg: Ring = Standard> {
     /// Writes the forward DFT of the limbs of `a` selected by `step` and `offset` into `res`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_apply(
+        &self,
+        cols: usize,
+        step: usize,
+        offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Writes the forward DFT of the selected limbs of the columns of `a` from `a_col` on, taken in the order `order`, into
+    /// consecutive columns of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_dft_apply_columns_ordered(step, offset, res, res_col, a, a_col, order)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_dft_apply(1, step, offset, res, res_col + c, a, a_col + order[c]) for c = 0, 1, ..., order.len() - 1
+    /// domain     as for vec_znx_dft_apply at every c; res_col + c < res.cols(), a_col + order[c] < a.cols()
+    /// ensures    an empty order changes nothing
+    /// fallback   default body: vec_znx_dft_apply on each column in increasing order of c
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_dft_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_dft_apply_columns_ordered(
         &self,
         step: usize,
         offset: usize,
@@ -54,6 +83,7 @@ pub trait VecZnxDftApply<B: Backend, Rg: Ring = Standard> {
         res_col: usize,
         a: &VecZnxBackendRef<'_, B, Rg>,
         a_col: usize,
+        order: &[usize],
     );
 }
 
@@ -75,7 +105,7 @@ pub trait VecZnxIdftApplyTmpBytes {
 /// Inverse DFT of a DFT-domain vector into a big-word vector.
 ///
 /// ```text
-/// op         vec_znx_idft_apply(res, res_col, a, a_col, scratch)
+/// op         vec_znx_idft_apply(cols, res, res_col, a, a_col, scratch)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col,j] = idft(a)[a_col,j]; other columns of res are unchanged
@@ -88,6 +118,7 @@ pub trait VecZnxIdftApply<B: Backend, Rg: Ring = Standard> {
     /// Writes the inverse DFT of `a` into `res`.
     fn vec_znx_idft_apply(
         &self,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, B, Rg>,
@@ -136,11 +167,11 @@ pub trait VecZnxIdftNormalizeCarryTmpBytes {
 /// Inverse DFT of a DFT-domain vector fused with normalization into a coefficient-domain vector, clobbering the selected source column.
 ///
 /// ```text
-/// op         vec_znx_idft_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch)
+/// op         vec_znx_idft_normalize(cols, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witnesses, scratch)
 /// class      derived
 /// mutation   out-of-place
-/// definition with s the column of a.size() limbs s[t] = idft(old(a))[a_col,t] + addend_limb(addend,t): res[res_col] = canon([[s]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); with a witness Sum(w, w_col), w[w_col,t] = s[t] for 0 <= t < a.size(); with a witness Carry(carry), the columns of carry are what vec_znx_big_normalize writes there for the rounding of s; a[a_col] is unspecified afterwards; columns of res other than res_col, of a other than a_col and of a witness other than those named are unchanged
-/// domain     res: a VecZnx; a: a VecZnxDft taken mutably; addend: an optional VecZnx column read at a_base2k; witness: optional, the sum on a VecZnxBig column of a.size() limbs, or the carry on the columns vec_znx_big_normalize takes; all operands have the degree N of the call; res_k <= res.size() * res_base2k; normalization input and radix bounds apply, and those of vec_znx_big_normalize with a carry
+/// definition with s the column of a.size() limbs s[t] = idft(old(a))[a_col,t] + addend_limb(b,t), where b = Some((w, joined.start)) for addend = Some((w, joined)) and the columns c of the call with c < joined.len(), and None otherwise: res[res_col] = canon([[s]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()); with a witness Sum(w, w_col), w[w_col,t] = s[t] for 0 <= t < a.size(); with a witness Carry(carry), the columns of carry are what vec_znx_big_normalize writes there for the rounding of s; a[a_col] is unspecified afterwards; columns of res other than res_col, of a other than a_col and of a witness other than those named are unchanged
+/// domain     res: a VecZnx; a: a VecZnxDft taken mutably; addend: optional, a VecZnx read at a_base2k and the range of its columns that join the first columns of the call, at most cols of them; a witness: optional, the sum on a VecZnxBig column of a.size() limbs, or the carry on the columns vec_znx_big_normalize takes; all operands have the degree N of the call; res_k <= res.size() * res_base2k; normalization input and radix bounds apply, and those of vec_znx_big_normalize with a carry
 /// requires   scratch >= vec_znx_idft_normalize_tmp_bytes(res.size(), a.size()) without a witness or with a sum, and scratch >= vec_znx_idft_normalize_carry_tmp_bytes(res.size(), a.size(), m, R with a remainder and 0 without) with a carry, m and R as vec_znx_big_normalize names them
 /// ensures    the inverse-transformed source and the first a.size() limbs of the optional addend are read at a_base2k, scaled by 2^res_offset, rounded once at precision res_k, and represented canonically at res_base2k modulo 1; a sum witness holds the sum that is rounded, limb for limb, as vec_znx_idft_apply then vec_znx_big_add_small_assign leave it; res is the same with and without a witness
 /// fallback   inverse-transform into an a.size()-limb VecZnxBig, the column of a sum witness when there is one, add the optional selected column, then normalize with res_offset, with the carry when a witness takes it
@@ -150,7 +181,7 @@ pub trait VecZnxIdftNormalizeCarryTmpBytes {
 pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
     /// Writes the inverse DFT of the pre-call `a` plus the optional `addend`, scaled by `2^res_offset` and normalized at `res_base2k` and `res_k`, into `res`.
     ///
-    /// `witness` receives the sum before its normalization, or the carry of its rounding.
+    /// Each of `witnesses` receives the sum of its column before the normalization, or the carry of its rounding.
     ///
     /// # Panics
     ///
@@ -160,6 +191,7 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, B, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -168,8 +200,42 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
         a: &mut VecZnxDftBackendMut<'_, B, Rg>,
         a_col: usize,
         a_base2k: usize,
-        addend: Option<(&VecZnxBackendRef<'_, B, Rg>, usize)>,
-        witness: Option<RoundingWitness<'_, B, Rg>>,
+        addend: Option<(&VecZnxBackendRef<'_, B, Rg>, Range<usize>)>,
+        witnesses: &mut [RoundingWitness<'_, B, Rg>],
+        scratch: &mut ScratchArena<'_, B>,
+    );
+
+    /// Normalizes the inverse DFT of the products of every pair of `cols` columns into `res`, as a tensor product holds them:
+    /// the squares from `diag` and the others from `cross`, each with the witness of its rank in `witnesses`, which is empty
+    /// for none.
+    ///
+    /// ```text
+    /// op         vec_znx_idft_normalize_pairs(cols, res, res_base2k, res_k, res_offset, res_col, diag, diag_col, cross, cross_col, a_base2k, witnesses, scratch)
+    /// class      derived
+    /// mutation   out-of-place
+    /// definition vec_znx_idft_normalize(1, res, res_base2k, res_k, res_offset, res_col + c, from(c), a_base2k, None, the witness of rank c, scratch) for every pair (i, j), 0 <= i <= j < cols, of rank c in the order (0,0), (0,1), ..., (1,1), ..., where from(c) = (diag, diag_col + i) if i = j, and (cross, cross_col + r) with r the rank of (i, j) among the pairs i < j otherwise
+    /// domain     as for vec_znx_idft_normalize at every pair; res_col + c < res.cols(), diag_col + i < diag.cols(), cross_col + r < cross.cols(); diag.size() = cross.size(); witnesses is empty or of one element per pair, which overlap no other operand
+    /// requires   scratch >= what vec_znx_idft_normalize requires at each pair
+    /// ensures    cols = 0 changes nothing; the columns read from diag and cross are unspecified afterwards
+    /// fallback   default body: the calls of the definition
+    /// override   allowed, bit-exact, within the same query
+    /// test       test_vec_znx_dft_columns
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn vec_znx_idft_normalize_pairs(
+        &self,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, B, Rg>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        diag: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        diag_col: usize,
+        cross: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        cross_col: usize,
+        a_base2k: usize,
+        witnesses: &mut [RoundingWitness<'_, B, Rg>],
         scratch: &mut ScratchArena<'_, B>,
     );
 }
@@ -177,7 +243,7 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
 /// Sum of two DFT-domain vectors.
 ///
 /// ```text
-/// op         vec_znx_dft_add(res, res_col, a, a_col, b, b_col)
+/// op         vec_znx_dft_add(cols, res, res_col, a, a_col, b, b_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = idft(a)[a_col,j] + idft(b)[b_col,j]; other columns of res are unchanged
@@ -187,8 +253,10 @@ pub trait VecZnxIdftNormalize<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxDftAdd<B: Backend, Rg: Ring = Standard> {
     /// Writes `a + b` into `res`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_add(
         &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, B, Rg>,
@@ -201,7 +269,7 @@ pub trait VecZnxDftAdd<B: Backend, Rg: Ring = Standard> {
 /// In-place sum of a DFT-domain vector into another.
 ///
 /// ```text
-/// op         vec_znx_dft_add_assign(res, res_col, a, a_col)
+/// op         vec_znx_dft_add_assign(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition idft(res)[res_col,j] = idft(old(res))[res_col,j] + idft(a)[a_col,j]; result limbs from a.size() onward and other columns of res are unchanged
@@ -213,6 +281,7 @@ pub trait VecZnxDftAddAssign<B: Backend, Rg: Ring = Standard> {
     /// Adds `a` into `res`.
     fn vec_znx_dft_add_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, B, Rg>,
@@ -223,7 +292,7 @@ pub trait VecZnxDftAddAssign<B: Backend, Rg: Ring = Standard> {
 /// Difference of two DFT-domain vectors.
 ///
 /// ```text
-/// op         vec_znx_dft_sub(res, res_col, a, a_col, b, b_col)
+/// op         vec_znx_dft_sub(cols, res, res_col, a, a_col, b, b_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = idft(a)[a_col,j] - idft(b)[b_col,j]; other columns of res are unchanged
@@ -233,8 +302,10 @@ pub trait VecZnxDftAddAssign<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxDftSub<B: Backend, Rg: Ring = Standard> {
     /// Writes `a - b` into `res`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_sub(
         &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, B, Rg>,
@@ -247,7 +318,7 @@ pub trait VecZnxDftSub<B: Backend, Rg: Ring = Standard> {
 /// In-place difference of two DFT-domain vectors, the destination as the minuend.
 ///
 /// ```text
-/// op         vec_znx_dft_sub_assign(res, res_col, a, a_col)
+/// op         vec_znx_dft_sub_assign(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition idft(res)[res_col,j] = idft(old(res))[res_col,j] - idft(a)[a_col,j]; result limbs from a.size() onward and other columns of res are unchanged
@@ -259,6 +330,51 @@ pub trait VecZnxDftSubAssign<B: Backend, Rg: Ring = Standard> {
     /// Subtracts `a` from `res`.
     fn vec_znx_dft_sub_assign(
         &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Subtracts the sum of `cols` consecutive columns of `a` from column `res_col` of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_dft_sum_columns_sub_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   accumulate
+    /// definition vec_znx_dft_sub_assign(1, res, res_col, a, a_col + c) for c = 0, 1, ..., cols - 1
+    /// domain     as for vec_znx_dft_sub_assign at every c; a_col + c < a.cols()
+    /// ensures    cols = 0 changes nothing
+    /// fallback   default body: vec_znx_dft_sub_assign of each column in increasing order
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_dft_columns
+    /// ```
+    fn vec_znx_dft_sum_columns_sub_assign(
+        &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
+
+    /// Subtracts both columns of every pair of `cols` consecutive columns of `a` from a column of `res`.
+    ///
+    /// ```text
+    /// op         vec_znx_dft_sub_pairs_assign(cols, res, res_col, a, a_col)
+    /// class      derived
+    /// mutation   accumulate
+    /// definition for every pair (i, j), 0 <= i < j < cols, of rank c in the order (0,1), (0,2), ..., (1,2), ...: vec_znx_dft_sub_assign(1, res, res_col + c, a, a_col + i), then vec_znx_dft_sub_assign(1, res, res_col + c, a, a_col + j)
+    /// domain     as for vec_znx_dft_sub_assign at every pair; res_col + c < res.cols(), a_col + j < a.cols()
+    /// ensures    cols < 2 changes nothing
+    /// fallback   default body: the calls of the definition
+    /// override   allowed, bit-exact
+    /// test       test_vec_znx_dft_columns
+    /// ```
+    fn vec_znx_dft_sub_pairs_assign(
+        &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, B, Rg>,
@@ -269,7 +385,7 @@ pub trait VecZnxDftSubAssign<B: Backend, Rg: Ring = Standard> {
 /// In-place difference of two DFT-domain vectors, the destination as the subtrahend.
 ///
 /// ```text
-/// op         vec_znx_dft_sub_negate_assign(res, res_col, a, a_col)
+/// op         vec_znx_dft_sub_negate_assign(cols, res, res_col, a, a_col)
 /// class      variant
 /// mutation   in-place
 /// definition idft(res)[res_col,j] = idft(a)[a_col,j] - idft(old(res))[res_col,j]; other columns of res are unchanged
@@ -281,6 +397,7 @@ pub trait VecZnxDftSubNegateAssign<B: Backend, Rg: Ring = Standard> {
     /// Writes `a - res` into `res`.
     fn vec_znx_dft_sub_negate_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, B, Rg>,
@@ -291,7 +408,7 @@ pub trait VecZnxDftSubNegateAssign<B: Backend, Rg: Ring = Standard> {
 /// Copy of selected limbs of a DFT-domain vector.
 ///
 /// ```text
-/// op         vec_znx_dft_copy(step, offset, res, res_col, a, a_col)
+/// op         vec_znx_dft_copy(cols, step, offset, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = idft(a)[a_col,offset + j * step]; other columns of res are unchanged
@@ -301,8 +418,10 @@ pub trait VecZnxDftSubNegateAssign<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxDftCopy<B: Backend, Rg: Ring = Standard> {
     /// Writes the limbs of `a` selected by `step` and `offset` into `res`.
+    #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_copy(
         &self,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
@@ -315,7 +434,7 @@ pub trait VecZnxDftCopy<B: Backend, Rg: Ring = Standard> {
 /// Zeroing of a DFT-domain vector column.
 ///
 /// ```text
-/// op         vec_znx_dft_zero(res, res_col)
+/// op         vec_znx_dft_zero(cols, res, res_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = 0; other columns of res are unchanged
@@ -325,7 +444,7 @@ pub trait VecZnxDftCopy<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait VecZnxDftZero<B: Backend, Rg: Ring = Standard> {
     /// Zeroes every limb of column `res_col` of `res`.
-    fn vec_znx_dft_zero(&self, res: &mut VecZnxDftBackendMut<'_, B, Rg>, res_col: usize);
+    fn vec_znx_dft_zero(&self, cols: usize, res: &mut VecZnxDftBackendMut<'_, B, Rg>, res_col: usize);
 }
 
 /// Reusable plan for the DFT-domain automorphism `X -> X^p`.
@@ -364,7 +483,7 @@ pub trait VecZnxDftAutomorphismAddWithPlanTmpBytes {
 /// Automorphism `X -> X^p` of a DFT-domain vector, applied from a prepared plan.
 ///
 /// ```text
-/// op         vec_znx_dft_automorphism_with_plan(plan, res, res_col, a, a_col)
+/// op         vec_znx_dft_automorphism_with_plan(cols, plan, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = sigma_plan.p(idft(a)[a_col,j]) in R_N; other columns of res are unchanged
@@ -376,6 +495,7 @@ pub trait VecZnxDftAutomorphism<B: Backend, Rg: Ring = Standard>: VecZnxDftAutom
     /// Writes the substitution of `plan` applied to `a` into `res`.
     fn vec_znx_dft_automorphism_with_plan(
         &self,
+        cols: usize,
         plan: &Self::Plan,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -386,7 +506,7 @@ pub trait VecZnxDftAutomorphism<B: Backend, Rg: Ring = Standard>: VecZnxDftAutom
     /// Adds the substitution of `plan` applied to `a` into `res`.
     ///
     /// ```text
-    /// op         vec_znx_dft_automorphism_add_with_plan(plan, res, res_col, a, a_col, scratch)
+    /// op         vec_znx_dft_automorphism_add_with_plan(cols, plan, res, res_col, a, a_col, scratch)
     /// class      derived
     /// mutation   accumulate
     /// definition idft(res)[res_col,j] = idft(old(res))[res_col,j] + sigma_plan.p(idft(a)[a_col,j]) in R_N; result limbs from a.size() onward and other columns of res are unchanged
@@ -400,6 +520,7 @@ pub trait VecZnxDftAutomorphism<B: Backend, Rg: Ring = Standard>: VecZnxDftAutom
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_automorphism_add_with_plan(
         &self,
+        cols: usize,
         plan: &Self::Plan,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
@@ -411,7 +532,7 @@ pub trait VecZnxDftAutomorphism<B: Backend, Rg: Ring = Standard>: VecZnxDftAutom
     /// Writes the automorphism `X -> X^p` of `a` into `res`.
     ///
     /// ```text
-    /// op         vec_znx_dft_automorphism(p, res, res_col, a, a_col)
+    /// op         vec_znx_dft_automorphism(cols, p, res, res_col, a, a_col)
     /// class      derived
     /// mutation   out-of-place
     /// definition idft(res)[res_col,j] = sigma_p(idft(a)[a_col,j]) in R_N; other columns of res are unchanged
@@ -423,6 +544,7 @@ pub trait VecZnxDftAutomorphism<B: Backend, Rg: Ring = Standard>: VecZnxDftAutom
     /// ```
     fn vec_znx_dft_automorphism(
         &self,
+        cols: usize,
         p: i64,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,

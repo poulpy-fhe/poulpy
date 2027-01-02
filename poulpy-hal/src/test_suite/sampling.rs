@@ -23,7 +23,7 @@ use crate::{
     source::{PrivateSeed, Source},
     test_suite::{
         PoisonedArena, TestBackend, TestParams, download_scalar_znx, download_vec_znx, poisoned_arena, scalar_znx_backend_mut,
-        upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref, window::download_big,
+        source_of_seed, upload_scalar_znx, upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref, window::download_big,
     },
 };
 
@@ -90,7 +90,13 @@ where
     Module<BE>: ScalarZnxFillDistribution<BE, Rg>,
 {
     let mut res = upload_scalar_znx::<BE, Rg>(start);
-    module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut res), col, dist, seed);
+    module.scalar_znx_fill_distribution(
+        1,
+        &mut scalar_znx_backend_mut::<BE, Rg>(&mut res),
+        col,
+        dist,
+        &mut source_of_seed(seed),
+    );
     download_scalar_znx::<BE, Rg>(&res)
 }
 
@@ -108,7 +114,15 @@ where
     Module<BE>: VecZnxAddNoise<BE, Rg>,
 {
     let mut res = upload_vec_znx::<BE, Rg>(start);
-    module.vec_znx_add_noise(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), 1, noise, seed);
+    module.vec_znx_add_noise(
+        1,
+        base2k,
+        k,
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        1,
+        noise,
+        &mut source_of_seed(seed),
+    );
     download_vec_znx::<BE, Rg>(&res)
 }
 
@@ -133,13 +147,14 @@ where
     let small = upload_vec_znx::<BE, Rg>(start);
     let mut big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, COLS, size);
     for col in 0..COLS {
-        module.vec_znx_big_from_small(&mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
+        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
     }
-    module.vec_znx_big_add_noise(base2k, k, &mut big.to_backend_mut(), 1, noise, seed);
+    module.vec_znx_big_add_noise(1, base2k, k, &mut big.to_backend_mut(), 1, noise, &mut source_of_seed(seed));
     let mut res = module.vec_znx_alloc(n, COLS, size);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
     for col in 0..COLS {
         module.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
             base2k,
             size * base2k,
@@ -148,7 +163,7 @@ where
             &big.to_backend_ref(),
             base2k,
             col,
-            None,
+            &mut [],
             &mut scratch.arena(),
         );
     }
@@ -356,7 +371,13 @@ where
         let seed = source.new_private_seed();
         let mut res = upload_scalar_znx::<BE, Rg>(&start);
         let refused = refusal(&format!("{dist:?} in column {col}: accepted"), || {
-            module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut res), col, dist, &seed)
+            module.scalar_znx_fill_distribution(
+                1,
+                &mut scalar_znx_backend_mut::<BE, Rg>(&mut res),
+                col,
+                dist,
+                &mut source_of_seed(&seed),
+            )
         });
         assert_eq!(refused, message, "{dist:?} in column {col}");
         let after = download_scalar_znx::<BE, Rg>(&res);
@@ -453,12 +474,13 @@ where
         let seed = source.new_private_seed();
         let refused = refusal(&format!("{case:?}: accepted"), || {
             module.vec_znx_add_noise(
+                1,
                 case.base2k,
                 case.k,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut res).window_coeffs(0, case.coeffs),
                 case.col,
                 case.noise,
-                &seed,
+                &mut source_of_seed(&seed),
             )
         });
         assert_eq!(refused, case.message, "{case:?}");
@@ -481,12 +503,13 @@ where
         let seed = source.new_private_seed();
         let refused = refusal(&format!("{case:?}: accepted"), || {
             module.vec_znx_big_add_noise(
+                1,
                 case.base2k,
                 case.k,
                 &mut res.to_backend_mut().window_coeffs(0, case.coeffs),
                 case.col,
                 case.noise,
-                &seed,
+                &mut source_of_seed(&seed),
             )
         });
         assert_eq!(refused, case.message, "{case:?}");
@@ -524,7 +547,7 @@ where
         let seed = source.new_public_seed();
         let mut caller = module.source(*seed.as_bytes());
         let refused = refusal(&format!("{case}: accepted"), || {
-            module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), col, &mut caller)
+            module.vec_znx_fill_uniform_source(1, base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), col, &mut caller)
         });
         assert_eq!(refused, message, "{case}");
         assert!(
@@ -590,7 +613,15 @@ where
         host.at_mut(col, limb).fill(start);
     }
     let mut res = upload_vec_znx::<BE, Rg>(&host);
-    module.vec_znx_add_noise(BASE2K, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), col, noise, seed);
+    module.vec_znx_add_noise(
+        1,
+        BASE2K,
+        k,
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        col,
+        noise,
+        &mut source_of_seed(seed),
+    );
     let res = download_vec_znx::<BE, Rg>(&res);
     (0..live)
         .flat_map(|limb| res.at(col, limb).iter().map(|&digit| digit - start))
@@ -625,11 +656,12 @@ where
     }
     let mut small = upload_vec_znx::<BE, Rg>(&host);
     let mut big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(module.n(), cols, size);
-    module.vec_znx_big_from_small(&mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
-    module.vec_znx_big_add_noise(BASE2K, k, &mut big.to_backend_mut(), col, noise, seed);
-    module.vec_znx_big_sub_small_assign(&mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
+    module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
+    module.vec_znx_big_add_noise(1, BASE2K, k, &mut big.to_backend_mut(), col, noise, &mut source_of_seed(seed));
+    module.vec_znx_big_sub_small_assign(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&small), col);
     let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_big_normalize_tmp_bytes());
     module.vec_znx_big_normalize(
+        1,
         &mut vec_znx_backend_mut::<BE, Rg>(&mut small),
         BASE2K,
         size * BASE2K,
@@ -638,7 +670,7 @@ where
         &big.to_backend_ref(),
         BASE2K,
         col,
-        None,
+        &mut [],
         &mut scratch.arena(),
     );
     let res = download_vec_znx::<BE, Rg>(&small);
@@ -792,12 +824,13 @@ where
             let mut a = upload_vec_znx::<BE, Rg>(&VecZnxOwned::<i64, Rg>::alloc(module.n(), COLS, SIZE));
             for _ in 0..2 {
                 module.vec_znx_add_noise(
+                    1,
                     BASE2K,
                     k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut a),
                     col_i,
                     Noise::ENCRYPTION,
-                    &source.new_private_seed(),
+                    &mut source,
                 );
             }
             assert_two_additions(&download_vec_znx::<BE, Rg>(&a), col_i, k);
@@ -839,20 +872,14 @@ where
         for col_i in 0..COLS {
             let mut a: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(module.n(), COLS, SIZE);
             for _ in 0..2 {
-                module.vec_znx_big_add_noise(
-                    BASE2K,
-                    k,
-                    &mut a.to_backend_mut(),
-                    col_i,
-                    Noise::ENCRYPTION,
-                    &source.new_private_seed(),
-                );
+                module.vec_znx_big_add_noise(1, BASE2K, k, &mut a.to_backend_mut(), col_i, Noise::ENCRYPTION, &mut source);
             }
 
             // The digits are only readable once normalized back into a `VecZnx`.
             let mut res = module.vec_znx_alloc(module.n(), COLS, SIZE);
             for col_j in 0..COLS {
                 module.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
                     BASE2K,
                     SIZE * BASE2K,
@@ -861,7 +888,7 @@ where
                     &a.to_backend_ref(),
                     BASE2K,
                     col_j,
-                    None,
+                    &mut [],
                     &mut scratch.arena(),
                 );
             }

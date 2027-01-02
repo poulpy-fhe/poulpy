@@ -17,7 +17,8 @@ Implementors must uphold all of the following for **every** call:
   that capability; whole-buffer reborrows preserve every layout. Reference
   compositions that require narrowing must declare and enforce that requirement.
 
-* **Column validation**. A normalization with a witness checks the physical
+* **Column validation**. A method that takes `cols` checks the last of those columns in
+  every operand before the first write. A normalization with a witness checks the physical
   extent of each selected column before writing or consuming the transform.
   `Backend::try_check_znx_column` checks coefficient and big-word storage without
   reading it or issuing device work. Override it for alignment constraints,

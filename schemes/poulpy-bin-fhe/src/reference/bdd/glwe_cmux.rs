@@ -173,25 +173,21 @@ fn finish_cmux<BE, R>(
     let (mut res_big, mut scratch) = scratch.take_vec_znx_big_scratch(module.n(), cols, output_size);
     module.glwe_external_product_dft(&mut res_dft, &tmp, s, &mut scratch);
     let res_dft = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-    for col in 0..cols {
-        module.vec_znx_idft_apply(&mut res_big, col, &res_dft, col, &mut scratch);
-    }
-    for j in 0..cols {
-        module.vec_znx_big_add_small_assign(&mut res_big, j, f, j);
-        let res_big_ref = vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big);
-        module.vec_znx_big_normalize(
-            res.to_backend_mut().data_mut(),
-            res_base2k,
-            res_k,
-            0,
-            j,
-            &res_big_ref,
-            ggsw_base2k,
-            j,
-            None,
-            &mut scratch,
-        );
-    }
+    module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft, 0, &mut scratch);
+    module.vec_znx_big_add_small_assign(cols, &mut res_big, 0, f, 0);
+    module.vec_znx_big_normalize(
+        cols,
+        res.to_backend_mut().data_mut(),
+        res_base2k,
+        res_k,
+        0,
+        0,
+        &vec_znx_big_backend_ref_from_mut::<BE, Standard>(&res_big),
+        ggsw_base2k,
+        0,
+        &mut [],
+        &mut scratch,
+    );
     res.set_canonical(true);
 }
 #[allow(clippy::too_many_arguments)]

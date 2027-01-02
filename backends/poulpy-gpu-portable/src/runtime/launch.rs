@@ -186,6 +186,7 @@ labels! {
     CrtToBig => "crt.to_big",
     CrtToBigClearing => "crt.to_big_clearing",
     NormalizeLimbs => "normalize.limbs",
+    NormalizeLimbsAdd => "normalize.limbs_add",
     NormalizeBig => "normalize.big",
     NormalizeBigCarry => "normalize.big_carry",
     NormalizeBigSum => "normalize.big_sum",
@@ -270,6 +271,7 @@ labels! {
     BigCombine => "big.combine",
     ZnxPermute => "znx.permute",
     ZnxMove => "znx.move",
+    ZnxLift => "znx.lift",
     #[cfg(feature = "enable-bin-fhe")]
     GgswStore => "ggsw.store",
     BigPermute => "big.permute",
@@ -662,12 +664,14 @@ pub(crate) fn host_event(event: HostEvent, id: u64) {
 /// `$label` as moving `$bytes`. The kernel takes its buffers first, then its
 /// scalars, then its compile-time arguments; each is written once here and
 /// reaches both the kernel and the trace. A generic kernel is named with its
-/// type arguments, `kernel::<T>`.
+/// type arguments, `kernel::<T>`. Scalars passed as one struct, `keys` of the samplers, follow the others and stay out of
+/// the trace.
 macro_rules! launch {
     (
         $rt:ty, $label:expr, $bytes:expr, $kernel:ident $(::<$($generic:ty),+>)?, ($units:expr, $per:expr, $dim:expr);
         [$($binding:expr => $word:ty),* $(,)?];
         [$($scalar:expr),* $(,)?];
+        $(keys $keys:expr;)?
         [$($comptime:expr),* $(,)?]
     ) => {{
         let client = <$rt as $crate::runtime::RuntimeDevice>::client();
@@ -690,6 +694,7 @@ macro_rules! launch {
                 cubecl::prelude::CubeDim::new_1d(dim),
                 $(buffers.next::<$word>(&$binding),)*
                 $($scalar,)*
+                $($keys,)?
                 $($comptime,)*
             );
         }

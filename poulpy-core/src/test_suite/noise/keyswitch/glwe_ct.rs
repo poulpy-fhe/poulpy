@@ -91,6 +91,7 @@ where
                 let mut source_xa: Source = module.source([0u8; 32]);
 
                 module.vec_znx_fill_uniform_source(
+                    1,
                     pt_in.base2k().into(),
                     pt_in.k().as_usize(),
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_in.data),
@@ -240,6 +241,7 @@ pub fn test_glwe_keyswitch_assign<BE: crate::test_suite::noise::TestBackend<Rg>,
             let mut source_xa: Source = module.source([0u8; 32]);
 
             module.vec_znx_fill_uniform_source(
+                1,
                 pt_want.base2k().into(),
                 pt_want.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),

@@ -95,6 +95,7 @@ where
             let mut source_xa: Source = module.source([0u8; 32]);
 
             module.vec_znx_fill_uniform_source(
+                1,
                 in_base2k,
                 pt_in.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_in.data),
@@ -158,6 +159,7 @@ where
 
             module.glwe_normalize(&mut pt_out, &pt_in, &mut scratch.borrow());
             module.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_out.data),
                 0,
@@ -264,6 +266,7 @@ pub fn test_glwe_automorphism_accumulate<BE: crate::test_suite::noise::TestBacke
 
         let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&in_infos);
         module.vec_znx_fill_uniform_source(
+            1,
             in_base2k,
             k_in,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -295,6 +298,7 @@ pub fn test_glwe_automorphism_accumulate<BE: crate::test_suite::noise::TestBacke
                 pt_phi.data.at_mut(0, limb).copy_from_slice(pt.data.at(0, limb));
             }
             module.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_phi.data),
                 0,
@@ -489,6 +493,7 @@ pub fn test_glwe_automorphism_many<BE: crate::test_suite::noise::TestBackend<Rg>
         let mut cts: Vec<GLWE<BE::OwnedBuf, BE::ZnxWord, Rg>> = Vec::new();
         for _ in 0..2 {
             module.vec_znx_fill_uniform_source(
+                1,
                 base2k,
                 k_in,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -608,6 +613,7 @@ pub fn test_glwe_automorphism_assign<BE: crate::test_suite::noise::TestBackend<R
             let mut source_xa: Source = module.source([0u8; 32]);
 
             module.vec_znx_fill_uniform_source(
+                1,
                 out_base2k,
                 pt_want.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
@@ -669,6 +675,7 @@ pub fn test_glwe_automorphism_assign<BE: crate::test_suite::noise::TestBackend<R
             );
 
             module.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
                 0,

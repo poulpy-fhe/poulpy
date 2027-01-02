@@ -23,7 +23,10 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, RingTables, batch_product, forward, inverse},
     runtime::{GpuBuf, GpuRuntime},
-    znx::{Addend, Column, Columns, KERNEL_RADIX, Map, normalize_columns, normalize_residues_columns, permute},
+    znx::{
+        Addend, Column, Columns, Grid, KERNEL_RADIX, Map, normalize_columns, normalize_grid, normalize_residues_columns,
+        normalize_residues_grid, permute,
+    },
 };
 
 type BE<RT> = NTT4x30Gpu<RT>;
@@ -213,6 +216,7 @@ pub(crate) fn trace_rows<RT: GpuRuntime>(
             }),
             base2k,
             None,
+            None,
         );
     }
 }
@@ -231,23 +235,24 @@ impl Matrices {
         layout.dnum().as_usize() * cols * cols * layout.size()
     }
 
-    /// Column `col` of the entry `(row, col_in)` of every matrix.
-    fn columns(&self, row: usize, col_in: usize, col: usize) -> Columns {
+    /// Every column of the entries `(row, col_in)` of every matrix: the matrices first, then the rows, then the columns, as
+    /// the ciphertexts of a [`Batch`].
+    fn entries(&self, col_in: usize) -> Grid {
         let (cols, size) = (self.layout.rank().as_usize() + 1, self.layout.size());
-        let first = (row * cols + col_in) * size * cols + col;
-        let (one, stride) = (run(&self.blocks, first, 1), self.blocks.stride);
+        let (dnum, entry) = (self.layout.dnum().as_usize(), cols * size);
         assert!(
-            first + (size - 1) * cols < Self::blocks(&self.layout),
+            col_in < cols && self.blocks.size == self.bits * Self::blocks(&self.layout),
             "entry selection out of range"
         );
-        Columns {
+        let stride = self.blocks.stride;
+        Grid {
             first: Column {
                 stride: cols as u32 * stride,
                 size,
-                ..one
+                ..run(&self.blocks, col_in * entry, 1)
             },
-            count: self.bits,
-            step: Self::blocks(&self.layout) as u32 * stride,
+            counts: [self.bits, dnum, cols],
+            steps: [Self::blocks(&self.layout), cols * entry, 1].map(|blocks| blocks as u32 * stride),
         }
     }
 }
@@ -278,7 +283,7 @@ pub(crate) fn expand_rows_tmp_bytes<RT: GpuRuntime, B: CircuitBootstrappingKeyIn
 
 /// The prepared outputs of layout `res` of the traced `rows`: those of row `r` of every output are the ciphertexts from
 /// `r * res.len()`. As `ggsw_expand_rows_assign_reference` then `ggsw_prepare_reference` on each: a column of the
-/// matrices takes one launch per row and output column, and the key switches those of [`key_switch`] per input column.
+/// matrices takes one launch, and the key switches those of [`key_switch`], per input column.
 pub(crate) fn expand_rows<RT: GpuRuntime>(
     module: &Module<BE<RT>>,
     res: &[DftColumn],
@@ -327,32 +332,24 @@ pub(crate) fn expand_rows<RT: GpuRuntime>(
     if let Some(converted) = &converted {
         converted.normalize::<RT>(&entries, 0);
     }
-    for (row, col) in (0..dnum).flat_map(|row| (0..=rank).map(move |col| (row, col))) {
-        let entry = entries.columns(col * rows.count + row * bits, bits);
-        normalize_columns::<RT>(&matrices.columns(row, 0, col), base2k, k, 0, &entry, base2k);
-    }
+    normalize_grid::<RT>(&matrices.entries(0), base2k, k, 0, &entries.all(), base2k);
     for col_in in 1..=rank {
         let key = tsk.at(col_in - 1).to_backend_ref();
         assert_no_row_offset("ggsw_expand_rows_assign", &key);
         assert_key_covers("ggsw_expand_rows_assign", res_layout.k(), &key);
         key_switch(tables, &sum, &operand, source, &key);
-        for (row, col) in (0..dnum).flat_map(|row| (0..=rank).map(move |col| (row, col))) {
-            let first = col * rows.count + row * bits;
-            // The body joins the column its key multiplies.
-            let body = (col == col_in).then(|| Addend::Every(source.columns(row * bits, bits)));
-            normalize_residues_columns::<RT>(
-                tables,
-                &matrices.columns(row, col_in, col),
-                base2k,
-                k,
-                0,
-                &sum.limbs(first * output, 1, output),
-                (output * 4 * n) as u32,
-                body.as_ref(),
-                at_key_radix.base2k().as_usize(),
-                None,
-            );
-        }
+        normalize_residues_grid::<RT>(
+            tables,
+            &matrices.entries(col_in),
+            base2k,
+            k,
+            0,
+            &sum.limbs(0, 1, output),
+            [1, bits].map(|columns| (columns * output * 4 * n) as u32),
+            // The bodies join the column their key multiplies.
+            Some((col_in * rows.count, &source.columns(0, rows.count))),
+            at_key_radix.base2k().as_usize(),
+        );
     }
     let size = Matrices::blocks(res_layout);
     for (bit, res) in res.iter().enumerate() {
@@ -376,28 +373,21 @@ pub(crate) fn rotated_rows<RT: GpuRuntime>(
     let cols = layout.rank().as_usize() + 1;
     assert!(acc.count == bits * cols, "one output per rotation");
     let [to, from] = [&layout, rotated].map(|layout| layout.base2k().as_usize());
-    for col in 0..cols {
-        let source = Columns {
-            first: Column {
-                binding: acc.first.binding.clone(),
-                base: acc.first.base + col as u32 * acc.step,
-                ..acc.first
-            },
-            count: bits,
-            step: cols as u32 * acc.step,
-        };
-        let first = col * rows.count;
-        normalize_columns::<RT>(&rows.columns(first, bits), to, layout.k().as_usize(), 0, &source, from);
-        let limbs = |row: usize| run(&rows.blocks, (first + row * bits) * layout.size(), bits * layout.size());
-        for row in 1..dnum {
-            permute::<RT>(
-                &limbs(row),
-                &limbs(0),
-                Map::Rotation {
-                    p: -((gap * row) as i64),
-                },
-            );
-        }
+    // The columns of each output follow each other, and go to as many runs of the batch.
+    let (size, stride) = (layout.size(), rows.blocks.stride);
+    let first = Grid {
+        first: run(&rows.blocks, 0, size),
+        counts: [cols, bits, 1],
+        steps: [rows.count * size, size, 0].map(|limbs| limbs as u32 * stride),
+    };
+    normalize_grid::<RT>(&first, to, layout.k().as_usize(), 0, acc, from);
+    let row = |row: usize| Columns {
+        first: run(&rows.blocks, row * bits * size, bits * size),
+        count: cols,
+        step: (rows.count * size) as u32 * stride,
+    };
+    for r in 1..dnum {
+        permute::<RT>(&row(r), &row(0), Map::Rotation { p: -((gap * r) as i64) });
     }
     rows
 }

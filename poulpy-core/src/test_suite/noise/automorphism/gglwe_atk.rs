@@ -165,6 +165,7 @@ pub fn test_gglwe_automorphism_key_automorphism<
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_auto_backend);
                 for i in 0..rank {
                     module.vec_znx_automorphism(
+                        1,
                         module.galois_element_inv::<Rg>(p0 * p1),
                         &mut sk_auto_backend_as_vec,
                         i,
@@ -327,6 +328,7 @@ pub fn test_gglwe_automorphism_key_automorphism_assign<
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_auto_backend);
                 for i in 0..rank {
                     module.vec_znx_automorphism(
+                        1,
                         module.galois_element_inv::<Rg>(p0 * p1),
                         &mut sk_auto_backend_as_vec,
                         i,
@@ -468,6 +470,7 @@ pub fn test_gglwe_automorphism_key_automorphism_own_layout<
                 crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_auto_backend);
             for i in 0..rank {
                 module.vec_znx_automorphism(
+                    1,
                     module.galois_element_inv::<Rg>(p0 * p1),
                     &mut sk_auto_backend_as_vec,
                     i,

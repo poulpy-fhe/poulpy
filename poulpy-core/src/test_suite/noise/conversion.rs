@@ -303,6 +303,7 @@ pub fn test_lwe_to_glwe<BE: crate::test_suite::noise::TestBackend + crate::oep::
     let mut lwe_pt_conv = module.lwe_plaintext_alloc(glwe_pt.base2k(), lwe_pt.k());
 
     module.vec_znx_normalize(
+        1,
         &mut vec_znx_backend_mut::<BE, Standard>(&mut lwe_pt_conv.data),
         glwe_pt.base2k().as_usize(),
         lwe_pt.k().as_usize(),
@@ -433,6 +434,7 @@ pub fn test_glwe_to_lwe<BE: crate::test_suite::noise::TestBackend + crate::oep::
     let mut glwe_pt_conv: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(lwe_pt.base2k(), lwe_pt.k());
 
     module.vec_znx_normalize(
+        1,
         &mut vec_znx_backend_mut::<BE, Standard>(&mut glwe_pt_conv.data),
         lwe_pt.base2k().as_usize(),
         lwe_pt.k().as_usize(),
@@ -529,6 +531,7 @@ pub fn test_glwe_expand_lwe<BE: crate::test_suite::noise::TestBackend + crate::o
 
         let mut glwe_pt_conv: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc(lwe_pt.base2k(), lwe_pt.k());
         module.vec_znx_normalize(
+            1,
             &mut vec_znx_backend_mut::<BE, Standard>(&mut glwe_pt_conv.data),
             lwe_pt.base2k().as_usize(),
             lwe_pt.k().as_usize(),

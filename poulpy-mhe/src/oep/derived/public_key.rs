@@ -58,6 +58,7 @@ pub(crate) fn mhe_glwe_public_key_share_finalize_derived<BE: HalMatZnxImpl + Enc
     let (base2k, k): (usize, usize) = (res.base2k().into(), res.k().into());
     BE::mat_znx_normalize(
         module,
+        1,
         res.to_backend_mut().data_mut(),
         base2k,
         k,

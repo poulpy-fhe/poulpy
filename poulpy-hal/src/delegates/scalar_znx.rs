@@ -3,7 +3,7 @@ use crate::{
     layouts::{Backend, ConjugateInvariant, Module, Ring, ScalarZnxBackendMut, ScalarZnxBackendRef},
     oep::{HalScalarZnxCIImpl, HalScalarZnxImpl},
     sampling::Distribution,
-    source::PrivateSeed,
+    source::Source,
 };
 
 macro_rules! impl_scalar_znx_delegate {
@@ -29,13 +29,14 @@ impl_scalar_znx_delegate!(
     ScalarZnxAutomorphism<B, Rg>,
     fn scalar_znx_automorphism(
         &self,
+        cols: usize,
         k: i64,
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, B, Rg>,
         a_col: usize,
     ) {
-        B::scalar_znx_automorphism(self, k, res, res_col, a, a_col);
+        B::scalar_znx_automorphism(self, cols, k, res, res_col, a, a_col)
     }
 );
 
@@ -43,12 +44,13 @@ impl_scalar_znx_delegate!(
     ci ScalarZnxCIEmbed<B>,
     fn scalar_znx_ci_embed(
         &self,
+        cols: usize,
         res: &mut ScalarZnxBackendMut<'_, B>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, B, ConjugateInvariant>,
         a_col: usize,
     ) {
-        B::scalar_znx_ci_embed(self, res, res_col, a, a_col);
+        B::scalar_znx_ci_embed(self, cols, res, res_col, a, a_col)
     }
 );
 
@@ -56,11 +58,12 @@ impl_scalar_znx_delegate!(
     ScalarZnxFillDistribution<B, Rg>,
     fn scalar_znx_fill_distribution(
         &self,
+        cols: usize,
         res: &mut ScalarZnxBackendMut<'_, B, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &PrivateSeed,
+        source: &mut Source,
     ) {
-        B::scalar_znx_fill_distribution(self, res, res_col, dist, seed);
+        B::scalar_znx_fill_distribution(self, cols, res, res_col, dist, source);
     }
 );

@@ -11,7 +11,7 @@ use crate::{
     module::handle,
     ntt4x30::{DftColumn, Pmat},
     runtime::{Binding, GpuBuf, GpuMut, GpuRef, GpuRuntime},
-    znx::{CarryColumns, Column, Columns, Map, Taken, gaps, move_from_temp, permute},
+    znx::{CarryColumns, Column, Columns, First, Map, Span, Taken, gaps, move_from_temp, permute},
 };
 
 type Word = CrtWord<Primes30, u32>;
@@ -109,28 +109,51 @@ pub(crate) fn column_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i6
     column(a.data(), a.shape(), col, 1)
 }
 
-/// Every column of a view, or `None` when it has no limbs or no columns.
-fn columns(view: &impl Bind, shape: VecZnxShape, words: u32) -> Option<Columns> {
-    let count = shape.cols();
-    if count == 0 {
-        return None;
-    }
-    let first = column(view, shape, 0, words)?;
+/// The `count` columns of a view from `first` on, or `None` when it has no limbs or `count` is zero.
+fn columns(view: &impl Bind, shape: VecZnxShape, first: usize, count: usize, words: u32) -> Option<Columns> {
+    let last = first + count.checked_sub(1)?;
+    let base = column(view, shape, first, words)?;
     // The columns are `step` words apart, so the bounds of the last one cover those between.
-    let step = (column(view, shape, count - 1, words)?.base - first.base) / (count as u32 - 1).max(1);
-    Some(Columns { first, count, step })
+    let step = (column(view, shape, last, words)?.base - base.base) / (count as u32 - 1).max(1);
+    Some(Columns {
+        first: base,
+        count,
+        step,
+    })
 }
 
 /// Every column of a shared view, or `None` when it has no limbs or no columns.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) fn columns_ref<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuRef<'_, RT>, i64, Rg>) -> Option<Columns> {
-    columns(a.data(), a.shape(), 1)
+    columns(a.data(), a.shape(), 0, a.cols(), 1)
 }
 
 /// Every column of an exclusive view, or `None` when it has no limbs or no columns.
 #[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) fn columns_mut<RT: GpuRuntime, Rg: Ring>(a: &VecZnx<GpuMut<'_, RT>, i64, Rg>) -> Option<Columns> {
-    columns(a.data(), a.shape(), 1)
+    columns(a.data(), a.shape(), 0, a.cols(), 1)
+}
+
+/// The `cols` columns of a coefficient-domain view from `col` on, or `None` when it has no limbs.
+pub(crate) fn column_range<D: Bind, Rg: Ring>(a: &VecZnx<D, i64, Rg>, col: usize, cols: usize) -> Option<Columns> {
+    columns(a.data(), a.shape(), col, cols, 1)
+}
+
+/// The `cols` columns of a big view from `col` on, or `None` when it has no limbs.
+pub(crate) fn big_column_range<D: Bind, B: Backend<BigWord = i128>, Rg: Ring>(
+    a: &VecZnxBig<D, i128, B, Rg>,
+    col: usize,
+    cols: usize,
+) -> Option<Columns> {
+    columns(a.data(), a.shape(), col, cols, 2)
+}
+
+/// `columns`, or as many without limbs, bound to the storage of `like` so that a launch has a buffer.
+pub(crate) fn or_empty(columns: Option<Columns>, like: &Columns) -> Columns {
+    columns.unwrap_or_else(|| Columns {
+        first: empty_like(&like.first),
+        ..*like
+    })
 }
 
 /// The columns of `carry`, quotient then remainder, each `None` when it has no limbs.
@@ -146,15 +169,20 @@ fn carry_columns<RT: GpuRuntime, Rg: Ring>(carry: &RoundingCarry<'_, NTT4x30Gpu<
 }
 
 /// The columns a normalization writes to its witness.
-pub(crate) enum TakenColumns {
+pub(crate) struct TakenColumns {
+    first: FirstColumns,
+    /// The words from a column to the next, of the sum or of the quotient and of the remainder.
+    steps: [u32; 2],
+}
+
+/// The columns one rounding writes to its witness.
+enum FirstColumns {
     Carry(Column, Option<Column>),
     Sum(Column),
 }
 
-impl TakenColumns {
-    /// The columns of `witness`, `None` for a sum without limbs, of which nothing is handed over. A quotient has
-    /// a limb, which the witness checks require.
-    pub(crate) fn of<RT: GpuRuntime, R: Ring>(witness: &RoundingWitness<'_, NTT4x30Gpu<RT>, R>) -> Option<Self> {
+impl FirstColumns {
+    fn of<RT: GpuRuntime, R: Ring>(witness: &RoundingWitness<'_, NTT4x30Gpu<RT>, R>) -> Option<Self> {
         match witness {
             RoundingWitness::Carry(carry) => {
                 let (quotient, remainder) = carry_columns(carry);
@@ -163,25 +191,111 @@ impl TakenColumns {
             RoundingWitness::Sum(sum, sum_col) => Some(Self::Sum(big_column_mut(sum, *sum_col)?)),
         }
     }
+}
+
+impl TakenColumns {
+    /// The columns of `witness`, `None` for a sum without limbs, of which nothing is handed over. A quotient has
+    /// a limb, which the witness checks require.
+    pub(crate) fn of<RT: GpuRuntime, R: Ring>(witness: &RoundingWitness<'_, NTT4x30Gpu<RT>, R>) -> Option<Self> {
+        FirstColumns::of(witness).map(|first| Self { first, steps: [0; 2] })
+    }
+
+    /// The columns of `witnesses`, one per column of a launch: `None` unless they are of one kind and shape, in one
+    /// allocation, each as far from the one before it.
+    pub(crate) fn of_columns<RT: GpuRuntime, R: Ring>(witnesses: &[RoundingWitness<'_, NTT4x30Gpu<RT>, R>]) -> Option<Self> {
+        let all: Vec<FirstColumns> = witnesses.iter().map(FirstColumns::of).collect::<Option<_>>()?;
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        for columns in all {
+            match columns {
+                FirstColumns::Carry(quotient, remainder) => {
+                    first.push(quotient);
+                    second.extend(remainder);
+                }
+                FirstColumns::Sum(sum) => first.push(sum),
+            }
+        }
+        // A mix of carries and sums differs in words, one of carries with and without a remainder in their count.
+        if !second.is_empty() && second.len() != first.len() {
+            return None;
+        }
+        let steps = [even_step(&first)?, if second.is_empty() { 0 } else { even_step(&second)? }];
+        let first = first.into_iter().next()?;
+        let first = match first.words {
+            1 => FirstColumns::Carry(first, second.into_iter().next()),
+            _ => FirstColumns::Sum(first),
+        };
+        Some(Self { first, steps })
+    }
 
     pub(crate) fn taken(&self) -> Taken<'_> {
-        match self {
-            Self::Carry(quotient, remainder) => Taken::Carry(CarryColumns {
+        let first = match &self.first {
+            FirstColumns::Carry(quotient, remainder) => First::Carry(CarryColumns {
                 quotient,
                 remainder: remainder.as_ref(),
             }),
-            Self::Sum(sum) => Taken::Sum(sum),
+            FirstColumns::Sum(sum) => First::Sum(sum),
+        };
+        Taken {
+            first,
+            steps: self.steps,
         }
     }
 
     /// A destination without a limb, bound to the storage of the witness so that the launch has a buffer.
     pub(crate) fn no_destination(&self) -> Column {
-        let (Self::Carry(like, _) | Self::Sum(like)) = self;
+        let (FirstColumns::Carry(like, _) | FirstColumns::Sum(like)) = &self.first;
         Column {
             words: 1,
             ..empty_like(like)
         }
     }
+}
+
+/// The words from each of `columns` to the next: `None` unless they are of one shape, in one allocation, each as far
+/// after the one before it.
+fn even_step(columns: &[Column]) -> Option<u32> {
+    let first = columns.first()?;
+    let step = columns
+        .get(1)
+        .map_or(Some(0), |next| next.base.checked_sub(first.base).filter(|&step| step > 0))?;
+    let even = columns.iter().enumerate().all(|(rank, column)| {
+        column.binding.id == first.binding.id
+            && column.base as u64 == first.base as u64 + rank as u64 * step as u64
+            && (column.stride, column.size, column.n, column.words) == (first.stride, first.size, first.n, first.words)
+    });
+    even.then_some(step)
+}
+
+/// The vectors `views`, column 0 of each, as the columns of launches: each run of vectors of one shape and allocation
+/// that are evenly spaced is one. Empty ones are left out. With each run comes the rank of its first vector.
+pub(crate) fn vector_runs<RT: GpuRuntime, R: Ring>(views: &[VecZnx<GpuMut<'_, RT>, i64, R>]) -> Vec<(usize, Columns)> {
+    let columns: Vec<Option<Column>> = views.iter().map(|view| column_mut(view, 0)).collect();
+    let mut runs: Vec<(usize, Vec<Column>)> = Vec::new();
+    for (rank, column) in columns.into_iter().enumerate() {
+        let Some(column) = column else { continue };
+        if let Some((start, run)) = runs.last_mut()
+            && *start + run.len() == rank
+        {
+            run.push(column);
+            if even_step(run).is_some() {
+                continue;
+            }
+            let column = run.pop().expect("a column was just pushed");
+            runs.push((rank, vec![column]));
+        } else {
+            runs.push((rank, vec![column]));
+        }
+    }
+    runs.into_iter()
+        .map(|(start, run)| {
+            let step = even_step(&run).expect("a run is evenly spaced");
+            let count = run.len();
+            let end = run.last().map_or(0, |last| last.binding.offset + last.binding.len);
+            let mut first = run.into_iter().next().expect("a run has a column");
+            first.binding.len = end - first.binding.offset;
+            (start, Columns { first, count, step })
+        })
+        .collect()
 }
 
 /// Column `col` of a shared big view, or `None` when it has no limbs.
@@ -215,8 +329,20 @@ fn dft_column(bind: impl FnOnce() -> Option<Binding>, n: usize, cols: usize, siz
         stride: u32::try_from(cols * block).expect("limb stride beyond the 32-bit word range"),
         n,
         size,
+        cols: 1,
         binding,
     })
+}
+
+/// The `cols` columns of a DFT view from `col` on, or `None` when it has no limbs.
+pub(crate) fn dft_column_range<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
+    a: &VecZnxDft<D, Word, B, Rg>,
+    col: usize,
+    cols: usize,
+) -> Option<DftColumn> {
+    assert!(col + cols <= a.cols(), "operand column out of range");
+    let first = dft_column(|| a.data().bind(), a.n(), a.cols(), a.size(), col)?;
+    Some(DftColumn { cols, ..first })
 }
 
 /// Column `col` of a shared DFT view, or `None` when it has no limbs.
@@ -291,6 +417,19 @@ pub(crate) fn cnv_left_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     dft_column(|| a.data().bind(), a.n(), a.cols(), a.size(), col)
 }
 
+/// The `cols` columns of a prepared left convolution operand from `col` on.
+pub(crate) fn cnv_left_column_range<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
+    a: &CnvPVecL<D, Word, B, Rg>,
+    col: usize,
+    cols: usize,
+) -> Option<DftColumn> {
+    assert!(col + cols <= a.cols(), "operand column out of range");
+    Some(DftColumn {
+        cols,
+        ..cnv_left_column(a, col)?
+    })
+}
+
 /// Column `col` of a prepared right convolution operand, which has the layout of a DFT-domain vector.
 pub(crate) fn cnv_right_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     a: &CnvPVecR<D, Word, B, Rg>,
@@ -305,6 +444,19 @@ pub(crate) fn svp_column<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
     col: usize,
 ) -> Option<DftColumn> {
     dft_column(|| a.data().bind(), a.n(), a.cols(), 1, col)
+}
+
+/// The `cols` prepared scalar polynomials from `col` on.
+pub(crate) fn svp_column_range<D: Bind, B: Backend<DftWord = Word>, Rg: Ring>(
+    a: &SvpPPol<D, Word, B, Rg>,
+    col: usize,
+    cols: usize,
+) -> Option<DftColumn> {
+    assert!(col + cols <= a.cols(), "operand column out of range");
+    Some(DftColumn {
+        cols,
+        ..svp_column(a, col)?
+    })
 }
 
 /// A prepared matrix, or `None` when it holds no storage.
@@ -334,6 +486,16 @@ pub(crate) fn mat_blocks<D: Bind, Rg: Ring>(a: &MatZnx<D, i64, Rg>) -> Option<Co
         n: a.n(),
         size: a.rows() * a.cols_in() * a.cols_out() * a.size(),
         binding,
+    })
+}
+
+/// The `cols` polynomials of a scalar polynomial vector from `col` on, as one-limb columns.
+pub(crate) fn scalar_column_range<D: Bind, Rg: Ring>(a: &ScalarZnx<D, i64, Rg>, col: usize, cols: usize) -> Option<Columns> {
+    assert!(col + cols <= a.cols(), "operand column out of range");
+    Some(Columns {
+        first: scalar_column(a, col)?,
+        count: cols,
+        step: a.n() as u32,
     })
 }
 
@@ -387,6 +549,7 @@ pub(crate) fn all_dft_blocks(column0: &DftColumn, limbs: usize) -> DftColumn {
         stride: block,
         n: column0.n,
         size: limbs * (column0.stride / block) as usize,
+        cols: 1,
     }
 }
 
@@ -423,21 +586,32 @@ pub(crate) fn automorphism_map<R: Ring>(p: i64) -> Map {
     }
 }
 
-/// `res = map(res)` through the module's device temporary, which the copy
-/// back clears.
-pub(crate) fn permute_assign<RT: GpuRuntime>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, map: Map) {
-    let words = res.n * res.size * res.words as usize;
-    handle(module).with_temp(words * size_of::<u64>(), |temp| {
-        let tmp = Column {
-            binding: temp.view().binding().expect("temporary holds storage"),
-            base: 0,
-            stride: res.n as u32 * res.words,
-            words: res.words,
-            n: res.n,
-            size: res.size,
+/// `res = map(res)` over every column, or `res = map(res) - res` with `minus`, through the module's device temporary,
+/// which the move back clears.
+pub(crate) fn permute_assign<'a, RT: GpuRuntime>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    res: impl Into<Span<'a>>,
+    map: Map,
+    minus: bool,
+) {
+    let columns = res.into();
+    let (res, count) = (columns.first, columns.count);
+    let limb = res.n * res.words as usize;
+    handle(module).with_temp(limb * count * res.size * size_of::<u64>(), |temp| {
+        let tmp = Columns {
+            first: Column {
+                binding: temp.view().binding().expect("temporary holds storage"),
+                base: 0,
+                stride: (limb * count) as u32,
+                words: res.words,
+                n: res.n,
+                size: res.size,
+            },
+            count,
+            step: limb as u32,
         };
-        permute::<RT>(&tmp, res, map);
-        move_from_temp::<RT>(res, &tmp.binding);
+        permute::<RT>(&tmp, columns, map);
+        move_from_temp::<RT>(columns, &tmp.first.binding, minus);
     });
 }
 

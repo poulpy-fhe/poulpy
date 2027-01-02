@@ -37,10 +37,10 @@ pub(crate) use cnv::{TensorPair, convolution_tensor_sum, convolution_tensor_sum_
 pub(crate) use crt::{crt_at, crt_pair_at, to_big, to_big_clearing};
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use elementwise::gather;
-pub(crate) use elementwise::{DftTerm, combine};
+pub(crate) use elementwise::{DftTerm, combine, subtract_columns, subtract_pairs};
 pub(crate) use ntt::{forward, inverse, inverse_head, inverse_tail};
 pub(crate) use primes::Consts;
-pub(crate) use svp::scale;
+pub(crate) use svp::{scale, scale_pairs};
 pub(crate) use tables::{RingTables, Tables};
 pub(crate) use vmp::{
     MANY_SOURCES, Pmat, Tail, digit_product, digit_product_inverse, digit_products, digit_products_inverse, extract_rows,
@@ -48,8 +48,8 @@ pub(crate) use vmp::{
 
 use crate::runtime::Binding;
 
-/// One column of a DFT-domain vector as a kernel addresses it: plane `k` of
-/// limb `j` starts at `u32` word `base + j * stride + k * n` of `binding`.
+/// Adjacent columns of a DFT-domain vector as a kernel addresses them, one unless `cols` says otherwise: plane `k` of
+/// limb `j` of column `c` starts at `u32` word `base + j * stride + (4 * c + k) * n` of `binding`.
 pub(crate) struct DftColumn {
     pub(crate) binding: Binding,
     pub(crate) base: u32,
@@ -58,10 +58,12 @@ pub(crate) struct DftColumn {
     pub(crate) n: usize,
     /// Limbs.
     pub(crate) size: usize,
+    /// Columns.
+    pub(crate) cols: usize,
 }
 
 impl DftColumn {
-    /// The `count` limbs `first, first + step, ..` of the column, renumbered from zero.
+    /// The `count` limbs `first, first + step, ..` of the columns, renumbered from zero.
     pub(crate) fn limbs(&self, first: usize, step: usize, count: usize) -> Self {
         let narrow = |words: usize| u32::try_from(words).expect("DFT view beyond the 32-bit word range");
         let (base, stride) = if count == 0 {
@@ -79,6 +81,20 @@ impl DftColumn {
             stride,
             n: self.n,
             size: count,
+            cols: self.cols,
         }
+    }
+
+    /// The columns of every limb as the limbs of one column, when they follow each other from limb to limb: limb
+    /// `j * cols + c` of the result is limb `j` of column `c`.
+    pub(crate) fn flat(&self) -> Option<Self> {
+        let block = 4 * self.n as u32;
+        (self.stride == self.cols as u32 * block).then(|| Self {
+            binding: self.binding.clone(),
+            stride: block,
+            size: self.size * self.cols,
+            cols: 1,
+            ..*self
+        })
     }
 }

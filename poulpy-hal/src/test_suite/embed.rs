@@ -64,6 +64,7 @@ where
     let mut res = upload_vec_znx::<BE, Rg>(&VecZnx::alloc(n, a.cols(), a.size()));
     for col in 0..a.cols() {
         module.vec_znx_switch_ring(
+            1,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
             col,
             &vec_znx_backend_ref::<BE, Rg>(a),
@@ -199,10 +200,10 @@ where
                 let mut b = module.vec_znx_alloc(b_n, cols, b_size);
                 module.vec_znx_fill_uniform_source_all(base2k, b_size * base2k, &mut b, &mut source);
                 check_binary(module, n, "vec_znx_add", res_size, &a, &b, |r, rc, x, xc, y, yc| {
-                    module.vec_znx_add(r, rc, x, xc, y, yc)
+                    module.vec_znx_add(1, r, rc, x, xc, y, yc)
                 });
                 check_binary(module, n, "vec_znx_sub", res_size, &a, &b, |r, rc, x, xc, y, yc| {
-                    module.vec_znx_sub(r, rc, x, xc, y, yc)
+                    module.vec_znx_sub(1, r, rc, x, xc, y, yc)
                 });
             }
             let mut a = module.vec_znx_alloc(embed_n, cols, a_size);
@@ -215,7 +216,7 @@ where
                 &a,
                 base2k,
                 &mut source,
-                |r, rc, x, xc| module.vec_znx_add_assign(r, rc, x, xc),
+                |r, rc, x, xc| module.vec_znx_add_assign(1, r, rc, x, xc),
             );
             check_assign(
                 module,
@@ -225,7 +226,7 @@ where
                 &a,
                 base2k,
                 &mut source,
-                |r, rc, x, xc| module.vec_znx_sub_assign(r, rc, x, xc),
+                |r, rc, x, xc| module.vec_znx_sub_assign(1, r, rc, x, xc),
             );
             check_assign(
                 module,
@@ -235,7 +236,7 @@ where
                 &a,
                 base2k,
                 &mut source,
-                |r, rc, x, xc| module.vec_znx_sub_negate_assign(r, rc, x, xc),
+                |r, rc, x, xc| module.vec_znx_sub_negate_assign(1, r, rc, x, xc),
             );
 
             // The shift family: the default body's temporary takes a's degree.
@@ -252,7 +253,7 @@ where
                     &a,
                     base2k,
                     &mut source,
-                    |r, rc, x, xc| module.vec_znx_rsh_add(base2k, k, r, rc, x, xc, &mut rsh_arena().arena()),
+                    |r, rc, x, xc| module.vec_znx_rsh_add(1, base2k, k, r, rc, x, xc, &mut rsh_arena().arena()),
                 );
                 check_assign(
                     module,
@@ -262,7 +263,7 @@ where
                     &a,
                     base2k,
                     &mut source,
-                    |r, rc, x, xc| module.vec_znx_lsh_add(base2k, k, r, rc, x, xc, &mut lsh_arena().arena()),
+                    |r, rc, x, xc| module.vec_znx_lsh_add(1, base2k, k, r, rc, x, xc, &mut lsh_arena().arena()),
                 );
                 check_assign(
                     module,
@@ -272,7 +273,7 @@ where
                     &a,
                     base2k,
                     &mut source,
-                    |r, rc, x, xc| module.vec_znx_rsh_sub(base2k, k, r, rc, x, xc, &mut rsh_arena().arena()),
+                    |r, rc, x, xc| module.vec_znx_rsh_sub(1, base2k, k, r, rc, x, xc, &mut rsh_arena().arena()),
                 );
                 check_assign(
                     module,
@@ -282,7 +283,7 @@ where
                     &a,
                     base2k,
                     &mut source,
-                    |r, rc, x, xc| module.vec_znx_lsh_sub(base2k, k, r, rc, x, xc, &mut lsh_arena().arena()),
+                    |r, rc, x, xc| module.vec_znx_lsh_sub(1, base2k, k, r, rc, x, xc, &mut lsh_arena().arena()),
                 );
             }
         }
@@ -301,6 +302,7 @@ where
             want.at_mut(0, 0).fill(17);
             let mut have = upload_vec_znx::<BE, Rg>(&want);
             module.vec_znx_sub(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut have).window_coeffs(2, 4 * gap),
                 0,
                 &a,
@@ -331,9 +333,9 @@ where
             {
                 let mut dst = vec_znx_backend_mut::<BE, Rg>(&mut have).window_coeffs(2, 12);
                 if subtract {
-                    module.vec_znx_sub(&mut dst, 0, x, 0, y, 0);
+                    module.vec_znx_sub(1, &mut dst, 0, x, 0, y, 0);
                 } else {
-                    module.vec_znx_add(&mut dst, 0, x, 0, y, 0);
+                    module.vec_znx_add(1, &mut dst, 0, x, 0, y, 0);
                 }
             }
             want.at_mut(0, 0)[2..14].fill(background);
@@ -345,11 +347,11 @@ where
         // The in-place forms take the same dense operand into a result window.
         type Assign<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBackendMut<'_, BE, Rg>, &VecZnxBackendRef<'_, BE, Rg>);
         let assigns: [(&str, Assign<'_, BE, Rg>, i64, i64); 3] = [
-            ("vec_znx_add_assign", &|r, x| module.vec_znx_add_assign(r, 0, x, 0), 17, 1),
-            ("vec_znx_sub_assign", &|r, x| module.vec_znx_sub_assign(r, 0, x, 0), 17, -1),
+            ("vec_znx_add_assign", &|r, x| module.vec_znx_add_assign(1, r, 0, x, 0), 17, 1),
+            ("vec_znx_sub_assign", &|r, x| module.vec_znx_sub_assign(1, r, 0, x, 0), 17, -1),
             (
                 "vec_znx_sub_negate_assign",
-                &|r, x| module.vec_znx_sub_negate_assign(r, 0, x, 0),
+                &|r, x| module.vec_znx_sub_negate_assign(1, r, 0, x, 0),
                 -17,
                 1,
             ),
@@ -382,26 +384,26 @@ where
     let lsh_arena = || poisoned_arena::<BE>(module.vec_znx_lsh_tmp_bytes(1));
     type Slot<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBackendMut<'_, BE, Rg>);
     let slots: [(&str, Slot<'_, BE, Rg>); 11] = [
-        ("vec_znx_add a", &|r| module.vec_znx_add(r, 0, &narrow, 0, &dense, 0)),
-        ("vec_znx_add b", &|r| module.vec_znx_add(r, 0, &dense, 0, &narrow, 0)),
-        ("vec_znx_sub a", &|r| module.vec_znx_sub(r, 0, &narrow, 0, &dense, 0)),
-        ("vec_znx_sub b", &|r| module.vec_znx_sub(r, 0, &dense, 0, &narrow, 0)),
-        ("vec_znx_add_assign", &|r| module.vec_znx_add_assign(r, 0, &narrow, 0)),
-        ("vec_znx_sub_assign", &|r| module.vec_znx_sub_assign(r, 0, &narrow, 0)),
+        ("vec_znx_add a", &|r| module.vec_znx_add(1, r, 0, &narrow, 0, &dense, 0)),
+        ("vec_znx_add b", &|r| module.vec_znx_add(1, r, 0, &dense, 0, &narrow, 0)),
+        ("vec_znx_sub a", &|r| module.vec_znx_sub(1, r, 0, &narrow, 0, &dense, 0)),
+        ("vec_znx_sub b", &|r| module.vec_znx_sub(1, r, 0, &dense, 0, &narrow, 0)),
+        ("vec_znx_add_assign", &|r| module.vec_znx_add_assign(1, r, 0, &narrow, 0)),
+        ("vec_znx_sub_assign", &|r| module.vec_znx_sub_assign(1, r, 0, &narrow, 0)),
         ("vec_znx_sub_negate_assign", &|r| {
-            module.vec_znx_sub_negate_assign(r, 0, &narrow, 0)
+            module.vec_znx_sub_negate_assign(1, r, 0, &narrow, 0)
         }),
         ("vec_znx_rsh_add", &|r| {
-            module.vec_znx_rsh_add(base2k, 1, r, 0, &narrow, 0, &mut rsh_arena().arena())
+            module.vec_znx_rsh_add(1, base2k, 1, r, 0, &narrow, 0, &mut rsh_arena().arena())
         }),
         ("vec_znx_lsh_add", &|r| {
-            module.vec_znx_lsh_add(base2k, 1, r, 0, &narrow, 0, &mut lsh_arena().arena())
+            module.vec_znx_lsh_add(1, base2k, 1, r, 0, &narrow, 0, &mut lsh_arena().arena())
         }),
         ("vec_znx_rsh_sub", &|r| {
-            module.vec_znx_rsh_sub(base2k, 1, r, 0, &narrow, 0, &mut rsh_arena().arena())
+            module.vec_znx_rsh_sub(1, base2k, 1, r, 0, &narrow, 0, &mut rsh_arena().arena())
         }),
         ("vec_znx_lsh_sub", &|r| {
-            module.vec_znx_lsh_sub(base2k, 1, r, 0, &narrow, 0, &mut lsh_arena().arena())
+            module.vec_znx_lsh_sub(1, base2k, 1, r, 0, &narrow, 0, &mut lsh_arena().arena())
         }),
     ];
     for (what, op) in slots {
@@ -422,6 +424,7 @@ where
     let mut res = upload_vec_znx::<BE, Rg>(&VecZnx::alloc(n, cols, 1));
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         module.vec_znx_add_assign(
+            1,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
             0,
             &vec_znx_backend_ref::<BE, Rg>(&too_big),
@@ -443,7 +446,7 @@ where
 {
     let mut big: VecZnxBigOwned<BE, Rg> = VecZnxBig::alloc(a.n(), a.cols(), a.size());
     for col in 0..a.cols() {
-        module.vec_znx_big_from_small(&mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(a), col);
+        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(a), col);
     }
     big
 }
@@ -460,7 +463,7 @@ where
     let dense = embed(module, n, a);
     let mut big: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(n, a.cols(), a.size());
     for col in 0..a.cols() {
-        module.vec_znx_big_from_small(&mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&dense), col);
+        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&dense), col);
     }
     big
 }
@@ -478,6 +481,7 @@ where
     let mut out = upload_vec_znx::<BE, Rg>(&VecZnx::alloc(big.n(), big.cols(), size));
     for col in 0..big.cols() {
         module.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut out),
             base2k,
             size * base2k,
@@ -486,7 +490,7 @@ where
             &big.to_backend_ref(),
             base2k,
             col,
-            None,
+            &mut [],
             &mut scratch.arena(),
         );
     }
@@ -538,10 +542,10 @@ where
 
     let big_bin: [(&str, BigBin<'_, BE, Rg>); 2] = [
         ("vec_znx_big_add", &|r, rc, x, xc, y, yc| {
-            module.vec_znx_big_add(r, rc, x, xc, y, yc)
+            module.vec_znx_big_add(1, r, rc, x, xc, y, yc)
         }),
         ("vec_znx_big_sub", &|r, rc, x, xc, y, yc| {
-            module.vec_znx_big_sub(r, rc, x, xc, y, yc)
+            module.vec_znx_big_sub(1, r, rc, x, xc, y, yc)
         }),
     ];
     // A dense impulse beside a window of the result width, with a gap of three.
@@ -576,43 +580,43 @@ where
         let assigns: [(&str, Assign<'_, BE, Rg>, i64, i64); 7] = [
             (
                 "vec_znx_big_add_assign",
-                &|r| module.vec_znx_big_add_assign(r, 0, &dense, 0),
+                &|r| module.vec_znx_big_add_assign(1, r, 0, &dense, 0),
                 17,
                 1,
             ),
             (
                 "vec_znx_big_sub_assign",
-                &|r| module.vec_znx_big_sub_assign(r, 0, &dense, 0),
+                &|r| module.vec_znx_big_sub_assign(1, r, 0, &dense, 0),
                 17,
                 -1,
             ),
             (
                 "vec_znx_big_sub_negate_assign",
-                &|r| module.vec_znx_big_sub_negate_assign(r, 0, &dense, 0),
+                &|r| module.vec_znx_big_sub_negate_assign(1, r, 0, &dense, 0),
                 -17,
                 1,
             ),
             (
                 "vec_znx_big_add_small_assign",
-                &|r| module.vec_znx_big_add_small_assign(r, 0, &small, 0),
+                &|r| module.vec_znx_big_add_small_assign(1, r, 0, &small, 0),
                 17,
                 1,
             ),
             (
                 "vec_znx_big_sub_small_assign",
-                &|r| module.vec_znx_big_sub_small_assign(r, 0, &small, 0),
+                &|r| module.vec_znx_big_sub_small_assign(1, r, 0, &small, 0),
                 17,
                 -1,
             ),
             (
                 "vec_znx_big_sub_small_negate_assign",
-                &|r| module.vec_znx_big_sub_small_negate_assign(r, 0, &small, 0),
+                &|r| module.vec_znx_big_sub_small_negate_assign(1, r, 0, &small, 0),
                 -17,
                 1,
             ),
             (
                 "vec_znx_big_from_small",
-                &|r| module.vec_znx_big_from_small(r, 0, &small, 0),
+                &|r| module.vec_znx_big_from_small(1, r, 0, &small, 0),
                 0,
                 1,
             ),
@@ -640,54 +644,56 @@ where
         type Slot<'m, BE, Rg> = &'m dyn Fn(&mut VecZnxBigBackendMut<'_, BE, Rg>);
         let slots: [(&str, Slot<'_, BE, Rg>); 17] = [
             ("vec_znx_big_add a", &|r| {
-                module.vec_znx_big_add(r, 0, &narrow_big, 0, &dense_big, 0)
+                module.vec_znx_big_add(1, r, 0, &narrow_big, 0, &dense_big, 0)
             }),
             ("vec_znx_big_add b", &|r| {
-                module.vec_znx_big_add(r, 0, &dense_big, 0, &narrow_big, 0)
+                module.vec_znx_big_add(1, r, 0, &dense_big, 0, &narrow_big, 0)
             }),
             ("vec_znx_big_sub a", &|r| {
-                module.vec_znx_big_sub(r, 0, &narrow_big, 0, &dense_big, 0)
+                module.vec_znx_big_sub(1, r, 0, &narrow_big, 0, &dense_big, 0)
             }),
             ("vec_znx_big_sub b", &|r| {
-                module.vec_znx_big_sub(r, 0, &dense_big, 0, &narrow_big, 0)
+                module.vec_znx_big_sub(1, r, 0, &dense_big, 0, &narrow_big, 0)
             }),
             ("vec_znx_big_add_assign", &|r| {
-                module.vec_znx_big_add_assign(r, 0, &narrow_big, 0)
+                module.vec_znx_big_add_assign(1, r, 0, &narrow_big, 0)
             }),
             ("vec_znx_big_sub_assign", &|r| {
-                module.vec_znx_big_sub_assign(r, 0, &narrow_big, 0)
+                module.vec_znx_big_sub_assign(1, r, 0, &narrow_big, 0)
             }),
             ("vec_znx_big_sub_negate_assign", &|r| {
-                module.vec_znx_big_sub_negate_assign(r, 0, &narrow_big, 0)
+                module.vec_znx_big_sub_negate_assign(1, r, 0, &narrow_big, 0)
             }),
             ("vec_znx_big_add_small a", &|r| {
-                module.vec_znx_big_add_small(r, 0, &narrow_big, 0, &dense, 0)
+                module.vec_znx_big_add_small(1, r, 0, &narrow_big, 0, &dense, 0)
             }),
             ("vec_znx_big_add_small b", &|r| {
-                module.vec_znx_big_add_small(r, 0, &dense_big, 0, &narrow, 0)
+                module.vec_znx_big_add_small(1, r, 0, &dense_big, 0, &narrow, 0)
             }),
             ("vec_znx_big_sub_small_a a", &|r| {
-                module.vec_znx_big_sub_small_a(r, 0, &narrow, 0, &dense_big, 0)
+                module.vec_znx_big_sub_small_a(1, r, 0, &narrow, 0, &dense_big, 0)
             }),
             ("vec_znx_big_sub_small_a b", &|r| {
-                module.vec_znx_big_sub_small_a(r, 0, &dense, 0, &narrow_big, 0)
+                module.vec_znx_big_sub_small_a(1, r, 0, &dense, 0, &narrow_big, 0)
             }),
             ("vec_znx_big_sub_small_b a", &|r| {
-                module.vec_znx_big_sub_small_b(r, 0, &narrow_big, 0, &dense, 0)
+                module.vec_znx_big_sub_small_b(1, r, 0, &narrow_big, 0, &dense, 0)
             }),
             ("vec_znx_big_sub_small_b b", &|r| {
-                module.vec_znx_big_sub_small_b(r, 0, &dense_big, 0, &narrow, 0)
+                module.vec_znx_big_sub_small_b(1, r, 0, &dense_big, 0, &narrow, 0)
             }),
             ("vec_znx_big_add_small_assign", &|r| {
-                module.vec_znx_big_add_small_assign(r, 0, &narrow, 0)
+                module.vec_znx_big_add_small_assign(1, r, 0, &narrow, 0)
             }),
             ("vec_znx_big_sub_small_assign", &|r| {
-                module.vec_znx_big_sub_small_assign(r, 0, &narrow, 0)
+                module.vec_znx_big_sub_small_assign(1, r, 0, &narrow, 0)
             }),
             ("vec_znx_big_sub_small_negate_assign", &|r| {
-                module.vec_znx_big_sub_small_negate_assign(r, 0, &narrow, 0)
+                module.vec_znx_big_sub_small_negate_assign(1, r, 0, &narrow, 0)
             }),
-            ("vec_znx_big_from_small", &|r| module.vec_znx_big_from_small(r, 0, &narrow, 0)),
+            ("vec_znx_big_from_small", &|r| {
+                module.vec_znx_big_from_small(1, r, 0, &narrow, 0)
+            }),
         ];
         for (what, op) in slots {
             let mut digits = module.vec_znx_alloc(n, cols, 1);
@@ -703,35 +709,35 @@ where
     }
     let big_assign: [(&str, BigAssign<'_, BE, Rg>); 3] = [
         ("vec_znx_big_add_assign", &|r, rc, x, xc| {
-            module.vec_znx_big_add_assign(r, rc, x, xc)
+            module.vec_znx_big_add_assign(1, r, rc, x, xc)
         }),
         ("vec_znx_big_sub_assign", &|r, rc, x, xc| {
-            module.vec_znx_big_sub_assign(r, rc, x, xc)
+            module.vec_znx_big_sub_assign(1, r, rc, x, xc)
         }),
         ("vec_znx_big_sub_negate_assign", &|r, rc, x, xc| {
-            module.vec_znx_big_sub_negate_assign(r, rc, x, xc)
+            module.vec_znx_big_sub_negate_assign(1, r, rc, x, xc)
         }),
     ];
     let small_assign: [(&str, SmallAssign<'_, BE, Rg>); 3] = [
         ("vec_znx_big_add_small_assign", &|r, rc, x, xc| {
-            module.vec_znx_big_add_small_assign(r, rc, x, xc)
+            module.vec_znx_big_add_small_assign(1, r, rc, x, xc)
         }),
         ("vec_znx_big_sub_small_assign", &|r, rc, x, xc| {
-            module.vec_znx_big_sub_small_assign(r, rc, x, xc)
+            module.vec_znx_big_sub_small_assign(1, r, rc, x, xc)
         }),
         ("vec_znx_big_sub_small_negate_assign", &|r, rc, x, xc| {
-            module.vec_znx_big_sub_small_negate_assign(r, rc, x, xc)
+            module.vec_znx_big_sub_small_negate_assign(1, r, rc, x, xc)
         }),
     ];
     let small_bin: [(&str, SmallBin<'_, BE, Rg>); 3] = [
         ("vec_znx_big_add_small", &|r, big, small, col| {
-            module.vec_znx_big_add_small(r, col, big, col, small, col)
+            module.vec_znx_big_add_small(1, r, col, big, col, small, col)
         }),
         ("vec_znx_big_sub_small_a", &|r, big, small, col| {
-            module.vec_znx_big_sub_small_a(r, col, small, col, big, col)
+            module.vec_znx_big_sub_small_a(1, r, col, small, col, big, col)
         }),
         ("vec_znx_big_sub_small_b", &|r, big, small, col| {
-            module.vec_znx_big_sub_small_b(r, col, big, col, small, col)
+            module.vec_znx_big_sub_small_b(1, r, col, big, col, small, col)
         }),
     ];
 
@@ -828,12 +834,13 @@ where
             let mut have: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(params.n, cols, res_size);
             for col in 0..cols {
                 module.vec_znx_big_from_small(
+                    1,
                     &mut want.to_backend_mut(),
                     col,
                     &vec_znx_backend_ref::<BE, Rg>(&a_small_dense),
                     col,
                 );
-                module.vec_znx_big_from_small(&mut have.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&a), col);
+                module.vec_znx_big_from_small(1, &mut have.to_backend_mut(), col, &vec_znx_backend_ref::<BE, Rg>(&a), col);
             }
             assert_eq!(
                 normalized(module, base2k, &want, &mut scratch),

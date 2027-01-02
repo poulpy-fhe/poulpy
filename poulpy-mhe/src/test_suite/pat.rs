@@ -70,6 +70,7 @@ where
         .map(|i| {
             let mut pt: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&pt_layout);
             module.vec_znx_fill_uniform_source(
+                1,
                 BASE2K.as_usize(),
                 K.as_usize(),
                 &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),
@@ -82,6 +83,7 @@ where
     let mut pt_want: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&pt_layout);
     for pt in &pts {
         module.vec_znx_add_assign(
+            1,
             &mut vec_znx_backend_mut::<BE, Standard>(pt_want.data_mut()),
             0,
             &vec_znx_backend_ref::<BE, Standard>(pt.data()),
@@ -257,6 +259,7 @@ where
             for row in 0..dnum {
                 for col in 0..rank_in {
                     module.vec_znx_fill_uniform_source(
+                        1,
                         BASE2K.as_usize(),
                         k.as_usize(),
                         &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),
@@ -267,6 +270,7 @@ where
                     module.glwe_encrypt_pk(&mut cell, &pt, &pk, &mut source_xu, &mut source_xe, &mut scratch.borrow());
                     metadata = cell.noise();
                     module.vec_znx_add_assign(
+                        1,
                         &mut vec_znx_backend_mut::<BE, Standard>(pts_want[row * rank_in + col].data_mut()),
                         0,
                         &vec_znx_backend_ref::<BE, Standard>(pt.data()),

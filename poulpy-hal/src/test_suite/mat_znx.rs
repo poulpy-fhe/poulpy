@@ -26,6 +26,7 @@ where
         for col_in in 0..cols_in {
             for col in 0..cols_out {
                 module_ref.vec_znx_fill_uniform_source(
+                    1,
                     params.base2k,
                     size * params.base2k,
                     &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat, row, col_in),
@@ -130,9 +131,16 @@ pub fn test_mat_znx_add_assign<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Rin
     );
 }
 
+/// The ranges `(cols, res_col, a_col)` of each of `cols_out` columns alone, from another one, then of all of them.
+fn column_ranges(cols_out: usize) -> impl Iterator<Item = (usize, usize, usize)> {
+    (0..cols_out)
+        .map(move |col| (1, col, cols_out - 1 - col))
+        .chain([(cols_out, 0, 0)])
+}
+
 /// `mat_znx_copy` on both backends and the derived default body against `vec_znx_copy` on every entry the operands
 /// share and `vec_znx_zero` past the rows of `a`, over matrices of fewer, as many and more rows and limbs than `a`, one
-/// output column at a time, and the rejection of an input-column mismatch before any entry is written.
+/// output column at a time and all of them, and the rejection of an input-column mismatch before any entry is written.
 pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
     module_ref: &Module<BR>,
@@ -152,8 +160,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
         let a = random_mat(module_ref, params, (rows, cols_in, cols_out, size), &mut source);
         let res = random_mat(module_ref, params, (res_rows, cols_in, cols_out, res_size), &mut source);
 
-        for res_col in 0..cols_out {
-            let a_col = cols_out - 1 - res_col;
+        for (cols, res_col, a_col) in column_ranges(cols_out) {
             let a_ref = upload_mat_znx::<BR, Rg>(&a);
             let mut want = upload_mat_znx::<BR, Rg>(&res);
             for row in 0..res_rows {
@@ -161,9 +168,9 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
                     let mut entry = MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut want, row, col_in);
                     if row < rows {
                         let a_entry = MatZnxAtBackendRef::<BR, Rg>::at_backend(&a_ref, row, col_in);
-                        module_ref.vec_znx_copy(&mut entry, res_col, &a_entry, a_col);
+                        module_ref.vec_znx_copy(cols, &mut entry, res_col, &a_entry, a_col);
                     } else {
-                        module_ref.vec_znx_zero(&mut entry, res_col);
+                        module_ref.vec_znx_zero(cols, &mut entry, res_col);
                     }
                 }
             }
@@ -171,6 +178,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
 
             let mut have_ref = upload_mat_znx::<BR, Rg>(&res);
             module_ref.mat_znx_copy(
+                cols,
                 &mut MatZnxToBackendMut::<BR, Rg>::to_backend_mut(&mut have_ref),
                 res_col,
                 &MatZnxToBackendRef::<BR, Rg>::to_backend_ref(&a_ref),
@@ -179,6 +187,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
             let a_test = upload_mat_znx::<BT, Rg>(&a);
             let mut have_test = upload_mat_znx::<BT, Rg>(&res);
             module_test.mat_znx_copy(
+                cols,
                 &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut have_test),
                 res_col,
                 &MatZnxToBackendRef::<BT, Rg>::to_backend_ref(&a_test),
@@ -187,6 +196,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
             let mut have_derived = upload_mat_znx::<BT, Rg>(&res);
             mat_znx_copy_derived::<BT, Rg>(
                 module_test,
+                cols,
                 &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut have_derived),
                 res_col,
                 &MatZnxToBackendRef::<BT, Rg>::to_backend_ref(&a_test),
@@ -215,6 +225,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     let (mut res_test, a_test) = (upload_mat_znx::<BT, Rg>(&res), upload_mat_znx::<BT, Rg>(&a));
     assert!(
         panics(|| module_test.mat_znx_copy(
+            1,
             &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut res_test),
             0,
             &MatZnxToBackendRef::<BT, Rg>::to_backend_ref(&a_test),
@@ -230,7 +241,7 @@ pub fn test_mat_znx_copy<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
 
 /// `mat_znx_normalize` and `mat_znx_normalize_assign` on both backends and their derived default bodies against
 /// `vec_znx_normalize` and `vec_znx_normalize_assign` on every entry, over non-canonical matrices of several shapes and
-/// destinations of fewer, as many and more rows, one output column at a time, and the rejection of an input-column
+/// destinations of fewer, as many and more rows, one output column at a time and all of them, and the rejection of an input-column
 /// mismatch before any entry is written.
 pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring>(
     params: &TestParams,
@@ -272,8 +283,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
         }
         let res = random_mat(module_ref, params, res_shape, &mut source);
 
-        for res_col in 0..cols_out {
-            let a_col = cols_out - 1 - res_col;
+        for (cols, res_col, a_col) in column_ranges(cols_out) {
             let a_ref = upload_mat_znx::<BR, Rg>(&a);
             let mut want = upload_mat_znx::<BR, Rg>(&res);
             for row in 0..res_rows {
@@ -281,6 +291,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                     let mut entry = MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut want, row, col_in);
                     if row < rows {
                         module_ref.vec_znx_normalize(
+                            cols,
                             &mut entry,
                             base2k,
                             res_k,
@@ -292,7 +303,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
                             &mut scratch_ref_oracle.arena(),
                         );
                     } else {
-                        module_ref.vec_znx_zero(&mut entry, res_col);
+                        module_ref.vec_znx_zero(cols, &mut entry, res_col);
                     }
                 }
             }
@@ -300,6 +311,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
 
             let mut have_ref = upload_mat_znx::<BR, Rg>(&res);
             module_ref.mat_znx_normalize(
+                cols,
                 &mut MatZnxToBackendMut::<BR, Rg>::to_backend_mut(&mut have_ref),
                 base2k,
                 res_k,
@@ -313,6 +325,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
             let a_test = upload_mat_znx::<BT, Rg>(&a);
             let mut have_test = upload_mat_znx::<BT, Rg>(&res);
             module_test.mat_znx_normalize(
+                cols,
                 &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut have_test),
                 base2k,
                 res_k,
@@ -326,6 +339,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
             let mut have_derived = upload_mat_znx::<BT, Rg>(&res);
             mat_znx_normalize_derived::<BT, Rg>(
                 module_test,
+                cols,
                 &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut have_derived),
                 base2k,
                 res_k,
@@ -358,6 +372,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
             for row in 0..rows {
                 for col_in in 0..cols_in {
                     module_ref.vec_znx_normalize_assign(
+                        cols,
                         base2k,
                         k,
                         0,
@@ -370,6 +385,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
             let want = download_mat_znx::<BR, Rg>(&want);
             let mut have_ref = upload_mat_znx::<BR, Rg>(&a);
             module_ref.mat_znx_normalize_assign(
+                cols,
                 base2k,
                 k,
                 0,
@@ -379,6 +395,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
             );
             let mut have_test = upload_mat_znx::<BT, Rg>(&a);
             module_test.mat_znx_normalize_assign(
+                cols,
                 base2k,
                 k,
                 0,
@@ -389,6 +406,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
             let mut have_derived = upload_mat_znx::<BT, Rg>(&a);
             mat_znx_normalize_assign_derived::<BT, Rg>(
                 module_test,
+                cols,
                 base2k,
                 k,
                 0,
@@ -418,6 +436,7 @@ pub fn test_mat_znx_normalize<BR: TestBackend<Rg>, BT: TestBackend<Rg>, Rg: Ring
     let (mut res_test, a_test) = (upload_mat_znx::<BT, Rg>(&res), upload_mat_znx::<BT, Rg>(&a));
     assert!(
         panics(|| module_test.mat_znx_normalize(
+            1,
             &mut MatZnxToBackendMut::<BT, Rg>::to_backend_mut(&mut res_test),
             base2k,
             base2k,

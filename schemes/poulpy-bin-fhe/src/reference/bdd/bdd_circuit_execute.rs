@@ -256,7 +256,7 @@ where
     let scalar = <ScalarZnx<BE::OwnedBuf, i64> as ScalarZnxToBackendRef<BE>>::to_backend_ref(one);
     let mut res = res.to_backend_mut();
     for limb in 0..limbs {
-        module.vec_znx_add_scalar_assign(res.data_mut(), 0, limb, &scalar, 0);
+        module.vec_znx_add_scalar_assign(1, res.data_mut(), 0, limb, &scalar, 0);
     }
 }
 

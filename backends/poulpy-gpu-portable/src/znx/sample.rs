@@ -21,17 +21,23 @@
 //! there is one, and a launch of one thread, and one thread per 64
 //! coefficients writes the bitmaps out.
 //!
-//! Every launcher wipes its host copy of the key words once the launch is
+//! A launch draws up to [`SEEDS`] columns, each from a seed of its own: its
+//! threads go through the columns one after the other, and a column takes the
+//! values it would take alone.
+//!
+//! The host copy of the key words, [`KeyWords`], wipes itself once the launch is
 //! recorded: a mask may be a secret share. A fixed-weight draw passes them
 //! to its first launch only, which keeps them in the temporary. The scalars
 //! of a launch, the key words among them, pass through the buffers of the
 //! device framework, which these wipes do not reach.
 
 use cubecl::prelude::*;
-use poulpy_hal::{prng::STREAM_CHUNK, wipe_bytes};
+use poulpy_hal::{
+    prng::STREAM_CHUNK,
+    source::{PrivateSeed, Source},
+    wipe_bytes,
+};
 
-use super::Column;
-#[cfg(feature = "enable-bin-fhe")]
 use super::Columns;
 use crate::runtime::{Binding, GpuRuntime, Label, Word, launch_words};
 
@@ -129,18 +135,45 @@ fn rng_at(key: &Array<u32>, stream: u32, word: u32) -> Array<u32> {
     rng
 }
 
+/// The key words of one seed.
+#[derive(CubeType, CubeLaunch, Clone, Copy)]
+struct Key {
+    k0: u32,
+    k1: u32,
+    k2: u32,
+    k3: u32,
+    k4: u32,
+    k5: u32,
+    k6: u32,
+    k7: u32,
+}
+
+/// The key words of the [`SEEDS`] seeds of a launch.
+#[derive(CubeType, CubeLaunch, Clone, Copy)]
+struct Keys {
+    a: Key,
+    b: Key,
+    c: Key,
+    d: Key,
+}
+
 #[cube]
-#[allow(clippy::too_many_arguments)]
-fn new_key(k0: u32, k1: u32, k2: u32, k3: u32, k4: u32, k5: u32, k6: u32, k7: u32) -> Array<u32> {
+fn pick(a: u32, b: u32, c: u32, d: u32, col: u32) -> u32 {
+    select(col < 2u32, select(col == 0u32, a, b), select(col == 2u32, c, d))
+}
+
+/// The key of column `col`.
+#[cube]
+fn column_key(keys: &Keys, col: u32) -> Array<u32> {
     let mut key = Array::<u32>::new(8usize);
-    key[0] = k0;
-    key[1] = k1;
-    key[2] = k2;
-    key[3] = k3;
-    key[4] = k4;
-    key[5] = k5;
-    key[6] = k6;
-    key[7] = k7;
+    key[0] = pick(keys.a.k0, keys.b.k0, keys.c.k0, keys.d.k0, col);
+    key[1] = pick(keys.a.k1, keys.b.k1, keys.c.k1, keys.d.k1, col);
+    key[2] = pick(keys.a.k2, keys.b.k2, keys.c.k2, keys.d.k2, col);
+    key[3] = pick(keys.a.k3, keys.b.k3, keys.c.k3, keys.d.k3, col);
+    key[4] = pick(keys.a.k4, keys.b.k4, keys.c.k4, keys.d.k4, col);
+    key[5] = pick(keys.a.k5, keys.b.k5, keys.c.k5, keys.d.k5, col);
+    key[6] = pick(keys.a.k6, keys.b.k6, keys.c.k6, keys.d.k6, col);
+    key[7] = pick(keys.a.k7, keys.b.k7, keys.c.k7, keys.d.k7, col);
     key
 }
 
@@ -474,25 +507,24 @@ fn add_wide_digits<W: Word>(
 fn uniform_kernel<W: Word>(
     res: &mut [W],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     res_stride: u32,
     words: u32,
     size: u32,
     base2k: u32,
     shift: u32,
     bits: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
 ) {
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * cols {
+        let col = pos / n;
+        let i = pos - col * n;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         let chunk = i / CHUNK;
         let mut rng = rng_at(&key, chunk, 2u32 * (i % CHUNK) * bits.div_ceil(64u32));
         if bits <= base2k - shift {
@@ -609,7 +641,10 @@ fn binomial<W: Word>(
 fn binomial_kernel<W: Word>(
     res: &mut [W],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     res_stride: u32,
     words: u32,
     size: u32,
@@ -618,18 +653,14 @@ fn binomial_kernel<W: Word>(
     shift: u32,
     raw: u32,
     eta: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
 ) {
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * cols {
+        let col = pos / n;
+        let i = pos - col * n;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         binomial::<W>(
             res, &key, i, res_base, res_stride, words, size, first, base2k, shift, raw, eta,
         );
@@ -692,7 +723,10 @@ fn table_kernel<W: Word>(
     res: &mut [W],
     table: &[u32],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     res_stride: u32,
     words: u32,
     size: u32,
@@ -700,18 +734,14 @@ fn table_kernel<W: Word>(
     base2k: u32,
     shift: u32,
     entries: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
 ) {
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * cols {
+        let col = pos / n;
+        let i = pos - col * n;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         let chunk = i / CHUNK;
         let r = i % CHUNK;
         let batch = 129u32 * (r / 64u32);
@@ -762,7 +792,10 @@ fn rejection_kernel<W: Word>(
     res: &mut [W],
     consts: &[u32],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     res_stride: u32,
     words: u32,
     size: u32,
@@ -770,19 +803,16 @@ fn rejection_kernel<W: Word>(
     shift: u32,
     // `floor(bound / t)`: a larger `v` gives `y > bound`.
     v_max: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
     #[comptime] w: usize,
 ) {
-    let chunk = ABSOLUTE_POS as u32;
-    if chunk < n.div_ceil(CHUNK) {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    let chunks = n.div_ceil(CHUNK);
+    if pos < chunks * cols {
+        let col = pos / chunks;
+        let chunk = pos - col * chunks;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         let mut rng = new_rng();
         let mut last = (chunk + 1u32) * CHUNK;
         if n < last {
@@ -877,23 +907,22 @@ fn rejection_kernel<W: Word>(
 fn probability_kernel<W: Word>(
     res: &mut [W],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     threshold_low: u32,
     threshold_high: u32,
     always: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
     #[comptime] ternary: bool,
 ) {
-    let i = ABSOLUTE_POS as u32;
-    if i < n {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * cols {
+        let col = pos / n;
+        let i = pos - col * n;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         let chunk = i / CHUNK;
         let r = i % CHUNK;
         let threshold = W::join(threshold_low, threshold_high);
@@ -944,38 +973,49 @@ fn fixed_weight_bit<W: Word>(w: u32, t: u32) -> W {
 /// whose position it found taken. A block writes at or below its own word: a
 /// step `j` takes a position `t <= j`, or `j` when `t` is taken.
 #[cube(launch_unchecked)]
-fn fixed_weight_scan_kernel<W: Word>(bits: &mut [W], n: u32, words: u32, weight: u32, own: u32, #[comptime] ternary: bool) {
-    let w = ABSOLUTE_POS as u32;
-    if w < own {
-        let negative = bits[(3u32 * words + 64u32) as usize];
-        let mut occupied = bits[w as usize];
+fn fixed_weight_scan_kernel<W: Word>(
+    bits: &mut [W],
+    n: u32,
+    cols: u32,
+    words: u32,
+    weight: u32,
+    own: u32,
+    #[comptime] ternary: bool,
+) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < own * cols {
+        let col = pos / own;
+        let w = pos - col * own;
+        let at = col * (3u32 * words + FIXED_WEIGHT_TAIL);
+        let negative = bits[(at + 3u32 * words + 64u32) as usize];
+        let mut occupied = bits[(at + w) as usize];
         let mut minus = W::of(0u32);
         if ternary {
-            minus = bits[(words + w) as usize];
+            minus = bits[(at + words + w) as usize];
         }
         // Bit `b`: the position step `b` drew lies in `w` and was taken.
         let mut taken = W::of(0u32);
         for b in 0..fixed_weight_steps(n, weight, own) {
-            let t = W::low(bits[(3u32 * words + b) as usize]);
+            let t = W::low(bits[(at + 3u32 * words + b) as usize]);
             let bit = fixed_weight_bit::<W>(w, t);
             taken |= W::left(W::right(occupied & bit, t % 64u32) & W::of(1u32), b);
             let placed = bit ^ (bit & occupied);
             occupied |= placed;
             minus |= placed & (W::of(0u32) - (W::right(negative, b) & W::of(1u32)));
         }
-        bits[w as usize] = occupied;
+        bits[(at + w) as usize] = occupied;
         if ternary {
-            bits[(words + w) as usize] = minus;
+            bits[(at + words + w) as usize] = minus;
         }
-        bits[(2u32 * words + w) as usize] = taken;
+        bits[(at + 2u32 * words + w) as usize] = taken;
     }
 }
 
 /// The sequential part of a fixed-weight draw, exactly `weight` nonzero
-/// coefficients at uniform positions by Floyd's algorithm, on one thread. Bit
+/// coefficients at uniform positions by Floyd's algorithm, on one thread per column. Bit
 /// `i` of the first bitmap of `words` 64-bit words is set when coefficient
 /// `i` is nonzero, of the second when it is `-1`. With `init` the thread
-/// zeroes the temporary, stores the key words `k0` to `k7` in its tail, where
+/// zeroes the temporary, stores the key words of its column in its tail, where
 /// the later launches read them, and draws the first block. Otherwise it finishes
 /// block `own` after [`fixed_weight_scan_kernel`]: it gathers the steps whose
 /// position was taken, applies the block to its own word, where a taken
@@ -988,28 +1028,24 @@ fn fixed_weight_scan_kernel<W: Word>(bits: &mut [W], n: u32, words: u32, weight:
 fn fixed_weight_draw_kernel<W: Word>(
     bits: &mut [W],
     n: u32,
+    cols: u32,
     words: u32,
     weight: u32,
     own: u32,
     init: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
     #[comptime] ternary: bool,
 ) {
-    if ABSOLUTE_POS == 0 {
-        let tail = 3u32 * words;
+    let col = ABSOLUTE_POS as u32;
+    if col < cols {
+        let at = col * (3u32 * words + FIXED_WEIGHT_TAIL);
+        let tail = at + 3u32 * words;
         let mut next = own + 1u32;
         if init == 1u32 {
-            for w in 0..tail + FIXED_WEIGHT_TAIL {
+            for w in at..tail + FIXED_WEIGHT_TAIL {
                 bits[w as usize] = W::of(0u32);
             }
-            let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+            let key = column_key(&keys, col);
             for i in 0..8u32 {
                 bits[(tail + 66u32 + i) as usize] = W::of(key[i as usize]);
             }
@@ -1019,12 +1055,12 @@ fn fixed_weight_draw_kernel<W: Word>(
             let negative = bits[(tail + 64u32) as usize];
             let mut taken = W::of(0u32);
             for w in 0..own {
-                taken |= bits[(2u32 * words + w) as usize];
+                taken |= bits[(at + 2u32 * words + w) as usize];
             }
-            let mut occupied = bits[own as usize];
+            let mut occupied = bits[(at + own) as usize];
             let mut minus = W::of(0u32);
             if ternary {
-                minus = bits[(words + own) as usize];
+                minus = bits[(at + words + own) as usize];
             }
             for b in 0..fixed_weight_steps(n, weight, own) {
                 let t = W::low(bits[(tail + b) as usize]);
@@ -1036,9 +1072,9 @@ fn fixed_weight_draw_kernel<W: Word>(
                 occupied |= placed;
                 minus |= placed & (W::of(0u32) - (W::right(negative, b) & W::of(1u32)));
             }
-            bits[own as usize] = occupied;
+            bits[(at + own) as usize] = occupied;
             if ternary {
-                bits[(words + own) as usize] = minus;
+                bits[(at + words + own) as usize] = minus;
             }
         }
         if next < words {
@@ -1070,14 +1106,27 @@ fn fixed_weight_draw_kernel<W: Word>(
 /// below `n` is `1`, `-1` or `0`, written without a branch on the bits. The
 /// thread zeroes its word of the three arrays of the temporary.
 #[cube(launch_unchecked)]
-fn fixed_weight_write_kernel<W: Word>(res: &mut [W], bits: &mut [W], n: u32, res_base: u32, words: u32) {
-    let w = ABSOLUTE_POS as u32;
-    if w < words {
-        let occupied = bits[w as usize];
-        let negative = bits[(words + w) as usize];
-        bits[w as usize] = W::of(0u32);
-        bits[(words + w) as usize] = W::of(0u32);
-        bits[(2u32 * words + w) as usize] = W::of(0u32);
+fn fixed_weight_write_kernel<W: Word>(
+    res: &mut [W],
+    bits: &mut [W],
+    n: u32,
+    cols: u32,
+    res_base: u32,
+    // Words between two columns.
+    res_step: u32,
+    words: u32,
+) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < words * cols {
+        let col = pos / words;
+        let w = pos - col * words;
+        let res_base = res_base + col * res_step;
+        let at = col * (3u32 * words + FIXED_WEIGHT_TAIL);
+        let occupied = bits[(at + w) as usize];
+        let negative = bits[(at + words + w) as usize];
+        bits[(at + w) as usize] = W::of(0u32);
+        bits[(at + words + w) as usize] = W::of(0u32);
+        bits[(at + 2u32 * words + w) as usize] = W::of(0u32);
         let start = 64u32 * w;
         for b in 0..min(n - start, 64u32) {
             let nonzero = W::of(0u32) - (W::right(occupied, b) & W::of(1u32));
@@ -1096,20 +1145,20 @@ fn fixed_weight_write_kernel<W: Word>(res: &mut [W], bits: &mut [W], n: u32, res
 fn block_kernel<W: Word>(
     res: &mut [W],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     block: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
 ) {
-    let chunk = ABSOLUTE_POS as u32;
-    if chunk < n.div_ceil(CHUNK) {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    let chunks = n.div_ceil(CHUNK);
+    if pos < chunks * cols {
+        let col = pos / chunks;
+        let chunk = pos - col * chunks;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         let mut rng = new_rng();
         let mut last = (chunk + 1u32) * CHUNK;
         if n < last {
@@ -1174,24 +1223,24 @@ fn mask_block<W: Word>(
 fn mask_kernel<W: Word>(
     res: &mut [W],
     n: u32,
+    cols: u32,
     res_base: u32,
+    // Words between two columns.
+    res_step: u32,
     res_stride: u32,
     live: u32,
     draws: u32,
     base2k: u32,
     pad: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
+    keys: Keys,
 ) {
-    let block = ABSOLUTE_POS as u32;
-    if block < mask_blocks(draws) {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+    let pos = ABSOLUTE_POS as u32;
+    let blocks = mask_blocks(draws);
+    if pos < blocks * cols {
+        let col = pos / blocks;
+        let block = pos - col * blocks;
+        let res_base = res_base + col * res_step;
+        let key = column_key(&keys, col);
         mask_block::<W>(res, &key, block, n, res_base, res_stride, live, draws, base2k, pad);
     }
 }
@@ -1230,6 +1279,42 @@ fn key(seed: &[u8; 32]) -> [u32; 8] {
     std::array::from_fn(|i| u32::from_le_bytes(seed[4 * i..4 * i + 4].try_into().expect("four bytes")))
 }
 
+/// Columns one launch draws: the seeds whose key words a kernel takes.
+pub(crate) const SEEDS: usize = 4;
+
+/// The key words of the seeds of a launch, one per column, wiped when dropped.
+pub(crate) struct KeyWords([[u32; 8]; SEEDS]);
+
+impl KeyWords {
+    pub(crate) fn one(seed: &PrivateSeed) -> Self {
+        let mut keys = Self([[0; 8]; SEEDS]);
+        keys.0[0] = key(seed.as_bytes());
+        keys
+    }
+
+    /// The next `cols` seeds of `source`, at most [`SEEDS`].
+    pub(crate) fn draw(source: &mut Source, cols: usize) -> Self {
+        let mut keys = Self([[0; 8]; SEEDS]);
+        for words in &mut keys.0[..cols] {
+            *words = key(source.new_private_seed().as_bytes());
+        }
+        keys
+    }
+
+    fn launch(&self) -> KeysLaunch {
+        let [a, b, c, d] = self
+            .0
+            .map(|[k0, k1, k2, k3, k4, k5, k6, k7]| KeyLaunch::new(k0, k1, k2, k3, k4, k5, k6, k7));
+        KeysLaunch::new(a, b, c, d)
+    }
+}
+
+impl Drop for KeyWords {
+    fn drop(&mut self) {
+        wipe_bytes(bytemuck::bytes_of_mut(&mut self.0));
+    }
+}
+
 /// Where noise lands: the first `size` limbs of a column, at radix `2^base2k`,
 /// the sample shifted left by `shift` bits of precision padding.
 pub(crate) struct Placement {
@@ -1238,8 +1323,8 @@ pub(crate) struct Placement {
     pub(crate) shift: usize,
 }
 
-/// Adds uniform noise of `bits` bits to the first `place.size` limbs of `res`.
-pub(crate) fn add_uniform<RT: GpuRuntime>(res: &Column, place: &Placement, bits: usize, seed: &[u8; 32]) {
+/// Adds uniform noise of `bits` bits to the first `place.size` limbs of every column of `res`.
+pub(crate) fn add_uniform<RT: GpuRuntime>(res: &Columns, place: &Placement, bits: usize, keys: &KeyWords) {
     // The kernel addresses the stream of a chunk by its 32-bit words, in 32 bits.
     assert!(
         bits.div_ceil(64)
@@ -1247,242 +1332,243 @@ pub(crate) fn add_uniform<RT: GpuRuntime>(res: &Column, place: &Placement, bits:
             .is_some_and(|words| u32::try_from(words).is_ok()),
         "uniform noise beyond the 32-bit keystream word range"
     );
-    let mut k = key(seed);
-    let units = res.n;
+    let units = res.first.n * res.count;
     launch_words!(
-        RT, W, Label::SampleUniform, units * place.size * 16 * res.words as usize, uniform_kernel::<W>, (units, RT::GROUP, RT::GROUP);
-        [res.binding => W];
+        RT, W, Label::SampleUniform, units * place.size * 16 * res.first.words as usize, uniform_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.first.binding => W];
         [
-            res.n as u32,
-            res.base,
-            res.stride,
-            res.words,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
+            res.first.stride,
+            res.first.words,
             place.size as u32,
             place.base2k as u32,
             place.shift as u32,
             bits as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         []
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
-/// Adds a centered binomial of parameter `eta` to limbs `first..place.size` of `res`.
+/// Adds a centered binomial of parameter `eta` to limbs `first..place.size` of every column of `res`.
 pub(crate) fn add_binomial<RT: GpuRuntime>(
-    res: &Column,
+    res: &Columns,
     place: &Placement,
     first: usize,
     raw: bool,
     eta: usize,
-    seed: &[u8; 32],
+    keys: &KeyWords,
 ) {
-    let mut k = key(seed);
-    let units = res.n;
+    let units = res.first.n * res.count;
     launch_words!(
-        RT, W, Label::SampleBinomial, units * ((place.size - first) * 16 * res.words as usize + 16), binomial_kernel::<W>, (units, RT::GROUP, RT::GROUP);
-        [res.binding => W];
+        RT, W, Label::SampleBinomial, units * ((place.size - first) * 16 * res.first.words as usize + 16), binomial_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.first.binding => W];
         [
-            res.n as u32,
-            res.base,
-            res.stride,
-            res.words,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
+            res.first.stride,
+            res.first.words,
             place.size as u32,
             first as u32,
             place.base2k as u32,
             place.shift as u32,
             u32::from(raw),
             eta as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         []
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
 /// Adds a Gaussian through its cumulative `table` (`entries` thresholds) to
-/// limbs `first..place.size` of `res`.
+/// limbs `first..place.size` of every column of `res`.
 pub(crate) fn add_table<RT: GpuRuntime>(
-    res: &Column,
+    res: &Columns,
     place: &Placement,
     first: usize,
     table: &Binding,
     entries: usize,
-    seed: &[u8; 32],
+    keys: &KeyWords,
 ) {
-    let mut k = key(seed);
-    let units = res.n;
+    let units = res.first.n * res.count;
     launch_words!(
-        RT, W, Label::SampleTable, units * ((place.size - first) * 16 * res.words as usize + entries * 16), table_kernel::<W>, (units, RT::GROUP, RT::GROUP);
-        [res.binding => W, table => u32];
+        RT, W, Label::SampleTable, units * ((place.size - first) * 16 * res.first.words as usize + entries * 16), table_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [res.first.binding => W, table => u32];
         [
-            res.n as u32,
-            res.base,
-            res.stride,
-            res.words,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
+            res.first.stride,
+            res.first.words,
             place.size as u32,
             first as u32,
             place.base2k as u32,
             place.shift as u32,
             entries as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         []
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
-/// Adds an exact Gaussian by rejection to the first `place.size` limbs of
+/// Adds an exact Gaussian by rejection to the first `place.size` limbs of every column of
 /// `res`; `consts` holds its constants on `limbs` limbs each.
 pub(crate) fn add_rejection<RT: GpuRuntime>(
-    res: &Column,
+    res: &Columns,
     place: &Placement,
     consts: &Binding,
     limbs: usize,
     v_max: u32,
-    seed: &[u8; 32],
+    keys: &KeyWords,
 ) {
-    let mut k = key(seed);
     launch_words!(
-        RT, W, Label::SampleRejection, res.n * (place.size * 16 * res.words as usize + limbs * 20), rejection_kernel::<W>, (res.n.div_ceil(STREAM_CHUNK), RT::GROUP, RT::GROUP);
-        [res.binding => W, consts => u32];
+        RT, W, Label::SampleRejection, res.first.n * res.count * (place.size * 16 * res.first.words as usize + limbs * 20), rejection_kernel::<W>, (res.first.n.div_ceil(STREAM_CHUNK) * res.count, RT::GROUP, RT::GROUP);
+        [res.first.binding => W, consts => u32];
         [
-            res.n as u32,
-            res.base,
-            res.stride,
-            res.words,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
+            res.first.stride,
+            res.first.words,
             place.size as u32,
             place.base2k as u32,
             place.shift as u32,
             v_max,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         [limbs]
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
-/// Overwrites the one-limb `i64` column `res` with a secret nonzero with
+/// Overwrites every one-limb `i64` column of `res` with a secret nonzero with
 /// probability `threshold / 2^64` per coefficient (`None`: always).
-pub(crate) fn fill_probability<RT: GpuRuntime>(res: &Column, threshold: Option<u64>, ternary: bool, seed: &[u8; 32]) {
-    let mut k = key(seed);
-    let units = res.n;
+pub(crate) fn fill_probability<RT: GpuRuntime>(res: &Columns, threshold: Option<u64>, ternary: bool, keys: &KeyWords) {
+    let units = res.first.n * res.count;
     launch_words!(
         RT, W, Label::SampleSecret, units * 8, probability_kernel::<W>, (units, RT::GROUP, RT::GROUP);
-        [res.binding => W];
+        [res.first.binding => W];
         [
-            res.n as u32,
-            res.base,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
             threshold.unwrap_or(0) as u32,
             (threshold.unwrap_or(0) >> 32) as u32,
             threshold.is_none() as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         [ternary]
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
-/// Bytes of the device temporary [`fill_fixed_weight`] takes at degree `n`:
+/// Bytes of the device temporary [`fill_fixed_weight`] takes per column at degree `n`:
 /// the two bitmaps and the taken steps, of `ceil(n / 64)` 64-bit words each,
 /// and the tail of a block's draws.
 pub(crate) fn fixed_weight_bytes(n: usize) -> usize {
     (3 * n.div_ceil(64) + FIXED_WEIGHT_TAIL as usize) * size_of::<u64>()
 }
 
-/// Overwrites the one-limb column `res` with `weight` coefficients `1`
+/// Overwrites every one-limb column of `res` with `weight` coefficients `1`
 /// (ternary: `-1` or `1` with probability 1/2, independently) at uniform
 /// positions and zeroes elsewhere. `bits`, a view from the start of its
-/// allocation, holds [`fixed_weight_bytes`] bytes, uninitialized, and is left
+/// allocation, holds [`fixed_weight_bytes`] bytes per column, uninitialized, and is left
 /// zeroed. One launch zeroes the temporary and draws the first block; each
 /// block, the steps `j` of one word `j / 64`, then takes a launch of one
 /// thread per word below its own, when there is one, and a launch of one
-/// thread, so no launch grows with the weight.
-pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Column, bits: &Binding, weight: usize, ternary: bool, seed: &[u8; 32]) {
-    let (n, words) = (res.n, res.n.div_ceil(64));
+/// thread per column, so no launch grows with the weight.
+pub(crate) fn fill_fixed_weight<RT: GpuRuntime>(res: &Columns, bits: &Binding, weight: usize, ternary: bool, keys: &KeyWords) {
+    let (n, cols, words) = (res.first.n, res.count, res.first.n.div_ceil(64));
     assert!(
-        bits.base::<u64>() == 0 && bits.len >= fixed_weight_bytes(n),
-        "the temporary of a fixed-weight secret takes 3 * ceil(n / 64) + 74 words"
+        bits.base::<u64>() == 0 && bits.len >= cols * fixed_weight_bytes(n),
+        "the temporary of a fixed-weight secret takes 3 * ceil(n / 64) + 74 words per column"
     );
-    let draw = |own: usize, init: bool, k: &[u32; 8]| {
+    let draw = |own: usize, init: bool, keys: &KeyWords| {
         launch_words!(
-            RT, W, Label::SampleSecret, 8 * (if init { 3 * words } else { own }) + 1024, fixed_weight_draw_kernel::<W>,
-            (1, RT::GROUP, RT::GROUP);
+            RT, W, Label::SampleSecret, cols * (8 * (if init { 3 * words } else { own }) + 1024), fixed_weight_draw_kernel::<W>,
+            (cols, RT::GROUP, RT::GROUP);
             [bits => W];
             [
                 n as u32,
+                cols as u32,
                 words as u32,
                 weight as u32,
                 own as u32,
                 init as u32,
-                k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
             ];
+            keys keys.launch();
             [ternary]
         );
     };
-    let mut k = key(seed);
-    draw(0, true, &k);
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
+    draw(0, true, keys);
+    // The temporary holds the keys from here on.
+    let none = KeyWords([[0; 8]; SEEDS]);
     for own in (n - weight) / 64..words {
         if own > 0 {
             launch_words!(
-                RT, W, Label::SampleSecret, own * 560, fixed_weight_scan_kernel::<W>, (own, RT::GROUP, RT::GROUP);
+                RT, W, Label::SampleSecret, cols * own * 560, fixed_weight_scan_kernel::<W>, (cols * own, RT::GROUP, RT::GROUP);
                 [bits => W];
-                [n as u32, words as u32, weight as u32, own as u32];
+                [n as u32, cols as u32, words as u32, weight as u32, own as u32];
                 [ternary]
             );
         }
-        draw(own, false, &[0; 8]);
+        draw(own, false, &none);
     }
     launch_words!(
-        RT, W, Label::SampleSecret, words * 40 + n * 8, fixed_weight_write_kernel::<W>, (words, RT::GROUP, RT::GROUP);
-        [res.binding => W, bits => W];
-        [n as u32, res.base, words as u32];
+        RT, W, Label::SampleSecret, cols * (words * 40 + n * 8), fixed_weight_write_kernel::<W>, (cols * words, RT::GROUP, RT::GROUP);
+        [res.first.binding => W, bits => W];
+        [n as u32, cols as u32, res.first.base, res.step, words as u32];
         []
     );
 }
 
-/// Overwrites the one-limb column `res` with at most one `1` per block of `block` coefficients, for a `block` that
-/// divides `res.n`: the kernel writes whole blocks.
-pub(crate) fn fill_block<RT: GpuRuntime>(res: &Column, block: usize, seed: &[u8; 32]) {
-    let mut k = key(seed);
+/// Overwrites every one-limb column of `res` with at most one `1` per block of `block` coefficients, for a `block` that
+/// divides `res.first.n`: the kernel writes whole blocks.
+pub(crate) fn fill_block<RT: GpuRuntime>(res: &Columns, block: usize, keys: &KeyWords) {
     launch_words!(
-        RT, W, Label::SampleSecret, res.n * 8, block_kernel::<W>, (res.n.div_ceil(STREAM_CHUNK), RT::GROUP, RT::GROUP);
-        [res.binding => W];
+        RT, W, Label::SampleSecret, res.first.n * res.count * 8, block_kernel::<W>, (res.first.n.div_ceil(STREAM_CHUNK) * res.count, RT::GROUP, RT::GROUP);
+        [res.first.binding => W];
         [
-            res.n as u32,
-            res.base,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
             block as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         []
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
-/// Overwrites limbs `0..live` of the `i64` column `res`, `live <= res.size`,
+/// Overwrites limbs `0..live` of every `i64` column of `res`, `live <= res.first.size`,
 /// with the mask at radix `2^base2k`: coefficient `i` of limb `j` is the
-/// 64-bit word `j * n + i` of keystream 0 under `seed`, its low `base2k` bits
+/// 64-bit word `j * n + i` of keystream 0 under the seed of the column, its low `base2k` bits
 /// balanced, the low `pad` bits of limb `live - 1` cleared.
-pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Column, live: usize, base2k: usize, pad: usize, seed: &[u8; 32]) {
-    let draws = live * res.n;
-    let mut k = key(seed);
+pub(crate) fn fill_mask<RT: GpuRuntime>(res: &Columns, live: usize, base2k: usize, pad: usize, keys: &KeyWords) {
+    let draws = live * res.first.n;
     launch_words!(
-        RT, W, Label::SampleMask, draws * 8, mask_kernel::<W>, (draws.div_ceil(8), RT::GROUP, RT::GROUP);
-        [res.binding => W];
+        RT, W, Label::SampleMask, draws * res.count * 8, mask_kernel::<W>, (draws.div_ceil(8) * res.count, RT::GROUP, RT::GROUP);
+        [res.first.binding => W];
         [
-            res.n as u32,
-            res.base,
-            res.stride,
+            res.first.n as u32,
+            res.count as u32,
+            res.first.base,
+            res.step,
+            res.first.stride,
             live as u32,
             draws as u32,
             base2k as u32,
             pad as u32,
-            k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
         ];
+        keys keys.launch();
         []
     );
-    wipe_bytes(bytemuck::bytes_of_mut(&mut k));
 }
 
 /// Bytes of a stored seed.
@@ -1598,22 +1684,9 @@ pub(crate) fn add_binomials<RT: GpuRuntime>(
 ))]
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments)]
-fn keystream_kernel(
-    out: &mut [u32],
-    words: u32,
-    stream: u32,
-    start: u32,
-    k0: u32,
-    k1: u32,
-    k2: u32,
-    k3: u32,
-    k4: u32,
-    k5: u32,
-    k6: u32,
-    k7: u32,
-) {
+fn keystream_kernel(out: &mut [u32], words: u32, stream: u32, start: u32, keys: Keys) {
     if ABSOLUTE_POS == 0 {
-        let key = new_key(k0, k1, k2, k3, k4, k5, k6, k7);
+        let key = column_key(&keys, 0u32);
         let mut rng = rng_at(&key, stream, start);
         for j in 0..words {
             out[j as usize] = next_u32(&mut rng, &key, stream);
@@ -1635,11 +1708,12 @@ fn keystream_kernel(
 pub(crate) fn keystream<RT: GpuRuntime>(seed: &[u8; 32], stream: u32, start: u32, words: usize) -> Vec<u32> {
     let out = crate::runtime::GpuBuf::<RT>::zeroed(words * 4);
     let binding = out.view().binding().expect("buffer holds storage");
-    let k = key(seed);
+    let keys = KeyWords([key(seed), [0; 8], [0; 8], [0; 8]]);
     crate::runtime::launch!(
         RT, Label::SampleSecret, words * 4, keystream_kernel, (1, RT::GROUP, RT::GROUP);
         [binding => u32];
-        [words as u32, stream, start, k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]];
+        [words as u32, stream, start];
+        keys keys.launch();
         []
     );
     bytemuck::cast_slice(&out.to_host()[..words * 4]).to_vec()

@@ -5,7 +5,7 @@
 use cubecl::prelude::*;
 use poulpy_hal::layouts::check_embedded_degree;
 
-use super::Column;
+use super::{Column, Span};
 use crate::runtime::{GpuRuntime, Label, Word, launch_words};
 
 /// How an operand enters the combination.
@@ -16,31 +16,31 @@ pub(crate) enum Sign {
     Minus = 2,
 }
 
-/// One operand of [`lincomb`].
+/// One operand of [`lincomb`]. It adds nothing to the columns and the limbs of the result past its own.
 pub(crate) struct Term<'a> {
-    pub(crate) column: &'a Column,
-    pub(crate) sign: Sign,
+    columns: Span<'a>,
+    sign: Sign,
 }
 
 impl<'a> Term<'a> {
-    pub(crate) fn plus(column: &'a Column) -> Self {
+    pub(crate) fn plus(columns: impl Into<Span<'a>>) -> Self {
         Self {
-            column,
+            columns: columns.into(),
             sign: Sign::Plus,
         }
     }
 
-    pub(crate) fn minus(column: &'a Column) -> Self {
+    pub(crate) fn minus(columns: impl Into<Span<'a>>) -> Self {
         Self {
-            column,
+            columns: columns.into(),
             sign: Sign::Minus,
         }
     }
 
-    /// An operand that contributes nothing; `column` only fills the binding.
-    pub(crate) fn zero(column: &'a Column) -> Self {
+    /// An operand that contributes nothing; `columns` only fills the binding.
+    pub(crate) fn zero(columns: impl Into<Span<'a>>) -> Self {
         Self {
-            column,
+            columns: columns.into(),
             sign: Sign::Zero,
         }
     }
@@ -54,10 +54,14 @@ fn lincomb_kernel<W: Word>(
     b: &[W],
     n: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
+    res_step: u32,
     res_stride: u32,
     res_words: u32,
     a_base: u32,
+    a_cols: u32,
+    a_step: u32,
     a_stride: u32,
     a_size: u32,
     a_words: u32,
@@ -67,6 +71,8 @@ fn lincomb_kernel<W: Word>(
     a_up: u32,
     a_sign: u32,
     b_base: u32,
+    b_cols: u32,
+    b_step: u32,
     b_stride: u32,
     b_size: u32,
     b_words: u32,
@@ -75,9 +81,16 @@ fn lincomb_kernel<W: Word>(
     b_sign: u32,
 ) {
     let pos = ABSOLUTE_POS as u32;
-    if pos < n * limbs {
-        let limb = pos / n;
-        let i = pos - limb * n;
+    if pos < n * limbs * cols {
+        // The columns of a limb follow each other.
+        let block = pos / n;
+        let i = pos - block * n;
+        let mut limb = block;
+        let mut col = 0u32;
+        if cols != 1u32 {
+            limb = block / cols;
+            col = block - limb * cols;
+        }
 
         // Each operand as a 128-bit two's complement value.
         let mut x_lo = W::of(0u32);
@@ -86,8 +99,8 @@ fn lincomb_kernel<W: Word>(
         if a_gap != 1u32 {
             a_index = i / a_gap;
         }
-        if a_sign != 0u32 && limb < a_size && a_index * a_gap == i {
-            let index = a_base + limb * a_stride + (a_index << a_up) * a_words;
+        if a_sign != 0u32 && col < a_cols && limb < a_size && a_index * a_gap == i {
+            let index = a_base + col * a_step + limb * a_stride + (a_index << a_up) * a_words;
             x_lo = a[index as usize];
             if a_words == 2u32 {
                 x_hi = a[(index + 1u32) as usize];
@@ -108,8 +121,8 @@ fn lincomb_kernel<W: Word>(
         if b_gap != 1u32 {
             b_index = i / b_gap;
         }
-        if b_sign != 0u32 && limb < b_size && b_index * b_gap == i {
-            let index = b_base + limb * b_stride + (b_index << b_up) * b_words;
+        if b_sign != 0u32 && col < b_cols && limb < b_size && b_index * b_gap == i {
+            let index = b_base + col * b_step + limb * b_stride + (b_index << b_up) * b_words;
             y_lo = b[index as usize];
             if b_words == 2u32 {
                 y_hi = b[(index + 1u32) as usize];
@@ -130,7 +143,7 @@ fn lincomb_kernel<W: Word>(
         if lo < x_lo {
             hi += W::of(1u32);
         }
-        let index = res_base + limb * res_stride + i * res_words;
+        let index = res_base + col * res_step + limb * res_stride + i * res_words;
         res[index as usize] = lo;
         if res_words == 2u32 {
             res[(index + 1u32) as usize] = hi;
@@ -159,25 +172,31 @@ pub(crate) fn gaps(res_n: usize, n: usize, decimate: bool) -> (u32, u32) {
     (1, (n / res_n).ilog2())
 }
 
-/// Writes limbs `0..limbs` of `res` with `±a ± b`. An operand may be `res`
-/// itself, read at the same coefficient it is written.
-pub(crate) fn lincomb<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term<'_>) {
-    lincomb_with::<RT>(res, limbs, a, b, false)
+/// Writes limbs `0..limbs` of every column of `res` with `±a ± b`. An operand
+/// may be `res` itself, read at the same coefficient it is written.
+pub(crate) fn lincomb<'a, RT: GpuRuntime>(res: impl Into<Span<'a>>, limbs: usize, a: Term<'_>, b: Term<'_>) {
+    lincomb_with::<RT>(res.into(), limbs, a, b, false)
 }
 
 /// [`lincomb`], reading an operand of larger degree at every `n / res.n`-th coefficient.
-pub(crate) fn lincomb_decimating<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term<'_>) {
-    lincomb_with::<RT>(res, limbs, a, b, true)
+pub(crate) fn lincomb_decimating<'a, RT: GpuRuntime>(res: impl Into<Span<'a>>, limbs: usize, a: Term<'_>, b: Term<'_>) {
+    lincomb_with::<RT>(res.into(), limbs, a, b, true)
 }
 
-fn lincomb_with<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term<'_>, decimate: bool) {
+fn lincomb_with<RT: GpuRuntime>(res: Span<'_>, limbs: usize, a: Term<'_>, b: Term<'_>, decimate: bool) {
+    let Span {
+        first: res,
+        count: cols,
+        step: res_step,
+    } = res;
     assert!(limbs <= res.size);
-    if limbs == 0 || res.n == 0 {
+    if limbs == 0 || cols == 0 || res.n == 0 {
         return;
     }
-    let (a_gap, a_up) = gaps(res.n, a.column.n, decimate);
-    let (b_gap, b_up) = gaps(res.n, b.column.n, decimate);
-    let units = res.n * limbs;
+    let (a_column, b_column) = (a.columns.first, b.columns.first);
+    let (a_gap, a_up) = gaps(res.n, a_column.n, decimate);
+    let (b_gap, b_up) = gaps(res.n, b_column.n, decimate);
+    let units = res.n * limbs * cols;
     let label = match ((a.sign != Sign::Zero) as u32 + (b.sign != Sign::Zero) as u32, res.words) {
         (0, 1) => Label::ZnxZero,
         (0, _) => Label::BigZero,
@@ -189,36 +208,113 @@ fn lincomb_with<RT: GpuRuntime>(res: &Column, limbs: usize, a: Term<'_>, b: Term
     let mut bytes = units * 8 * res.words as usize;
     for term in [&a, &b] {
         if term.sign != Sign::Zero {
-            bytes += units * 8 * term.column.words as usize;
+            bytes += units * 8 * term.columns.first.words as usize;
         }
     }
     launch_words!(
         RT, W, label, bytes, lincomb_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             res.binding => W,
-            a.column.binding => W,
-            b.column.binding => W,
+            a_column.binding => W,
+            b_column.binding => W,
+        ];
+        [
+            res.n as u32,
+            limbs as u32,
+            cols as u32,
+            res.base,
+            res_step,
+            res.stride,
+            res.words,
+            a_column.base,
+            a.columns.count as u32,
+            a.columns.step,
+            a_column.stride,
+            a_column.size as u32,
+            a_column.words,
+            a_gap,
+            a_up,
+            a.sign as u32,
+            b_column.base,
+            b.columns.count as u32,
+            b.columns.step,
+            b_column.stride,
+            b_column.size as u32,
+            b_column.words,
+            b_gap,
+            b_up,
+            b.sign as u32,
+        ];
+        []
+    );
+}
+
+#[cube(launch_unchecked)]
+#[allow(clippy::too_many_arguments)]
+fn sum_columns_kernel<W: Word>(
+    res: &mut [W],
+    a: &[W],
+    n: u32,
+    limbs: u32,
+    res_base: u32,
+    res_stride: u32,
+    a_base: u32,
+    a_step: u32,
+    a_stride: u32,
+    a_cols: u32,
+) {
+    let pos = ABSOLUTE_POS as u32;
+    if pos < n * limbs {
+        let limb = pos / n;
+        let i = pos - limb * n;
+        let index = res_base + limb * res_stride + 2u32 * i;
+        let mut lo = res[index as usize];
+        let mut hi = res[(index + 1u32) as usize];
+        for col in 0..a_cols {
+            let from = a_base + col * a_step + limb * a_stride + 2u32 * i;
+            let sum = lo + a[from as usize];
+            hi += a[(from + 1u32) as usize];
+            if sum < lo {
+                hi += W::of(1u32);
+            }
+            lo = sum;
+        }
+        res[index as usize] = lo;
+        res[(index + 1u32) as usize] = hi;
+    }
+}
+
+/// Adds every column of `a` to the one column `res`, over the limbs both have, on wide words.
+pub(crate) fn sum_columns<'a, RT: GpuRuntime>(res: &Column, a: impl Into<Span<'a>>) {
+    let Span {
+        first: a,
+        count: cols,
+        step,
+    } = a.into();
+    assert!(
+        res.words == 2 && a.words == 2 && a.n == res.n,
+        "a sum of wide columns of one degree"
+    );
+    let limbs = res.size.min(a.size);
+    if limbs == 0 || cols == 0 || res.n == 0 {
+        return;
+    }
+    let units = res.n * limbs;
+    launch_words!(
+        RT, W, Label::BigCombine, units * 16 * (2 + cols), sum_columns_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        [
+            res.binding => W,
+            a.binding => W,
         ];
         [
             res.n as u32,
             limbs as u32,
             res.base,
             res.stride,
-            res.words,
-            a.column.base,
-            a.column.stride,
-            a.column.size as u32,
-            a.column.words,
-            a_gap,
-            a_up,
-            a.sign as u32,
-            b.column.base,
-            b.column.stride,
-            b.column.size as u32,
-            b.column.words,
-            b_gap,
-            b_up,
-            b.sign as u32,
+            a.base,
+            step,
+            a.stride,
+            cols as u32,
         ];
         []
     );

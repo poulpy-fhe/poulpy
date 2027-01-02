@@ -37,9 +37,16 @@ pub fn runner_vec_znx_gadget_decompose<B: Backend<ZnxWord = i64>, M: Measurement
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_gadget_decompose(&mut res, i, &a, i, params.base2k, params.k_digit, &mut scratch.borrow());
-        }
+        module.vec_znx_gadget_decompose(
+            sweep.cols,
+            &mut res,
+            0,
+            &a,
+            0,
+            params.base2k,
+            params.k_digit,
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });

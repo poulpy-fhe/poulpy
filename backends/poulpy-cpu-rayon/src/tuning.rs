@@ -287,6 +287,7 @@ where
     let mut addend: VecZnx<BE::OwnedBuf, i64, Rg> = module.vec_znx_alloc(module.n(), cols, size);
     for col in 0..cols {
         module.vec_znx_fill_uniform_source(
+            1,
             16,
             size * 16,
             &mut VecZnxToBackendMut::<BE, Rg>::to_backend_mut(&mut small),
@@ -294,6 +295,7 @@ where
             &mut source,
         );
         module.vec_znx_fill_uniform_source(
+            1,
             16,
             size * 16,
             &mut VecZnxToBackendMut::<BE, Rg>::to_backend_mut(&mut addend),
@@ -308,7 +310,7 @@ where
         for col_in in 0..cols {
             let mut entry = MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat, row, col_in);
             for col_out in 0..cols {
-                module.vec_znx_fill_uniform_source(16, size * 16, &mut entry, col_out, &mut source);
+                module.vec_znx_fill_uniform_source(1, 16, size * 16, &mut entry, col_out, &mut source);
             }
         }
     }
@@ -337,6 +339,7 @@ where
     );
     for col in 0..cols {
         module.vec_znx_dft_apply(
+            1,
             1,
             0,
             &mut a.to_backend_mut(),
@@ -487,6 +490,7 @@ fn run_probe<BE, Rg: Ring>(
             &mut scratch.borrow(),
         ),
         1 => module.cnv_apply_dft(
+            1,
             0,
             &mut cnv_res.to_backend_mut(),
             0,
@@ -494,11 +498,13 @@ fn run_probe<BE, Rg: Ring>(
             0,
             &right.to_backend_ref(),
             0,
+            0,
             1,
             &mut scratch.borrow(),
         ),
-        2 => module.vec_znx_idft_apply(&mut big.to_backend_mut(), 0, &a.to_backend_ref(), 0, &mut scratch.borrow()),
+        2 => module.vec_znx_idft_apply(1, &mut big.to_backend_mut(), 0, &a.to_backend_ref(), 0, &mut scratch.borrow()),
         _ => module.vec_znx_add(
+            1,
             &mut VecZnxToBackendMut::<BE, Rg>::to_backend_mut(sum),
             0,
             &VecZnxToBackendRef::<BE, Rg>::to_backend_ref(small),

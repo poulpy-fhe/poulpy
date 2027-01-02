@@ -161,7 +161,7 @@ fn encrypt_compressed<BE: Backend, Rg: Ring, R, S>(
         } else {
             module.glwe_encrypt_zero_sk(&mut full_ct, sk, source_xe, &mut source_xa, &mut work);
         }
-        module.vec_znx_copy(&mut res.to_backend_mut().data, 0, &full_ct.to_backend_ref().data, 0);
+        module.vec_znx_copy(1, &mut res.to_backend_mut().data, 0, &full_ct.to_backend_ref().data, 0);
         full_ct.noise.take()
     });
     *res.seed_mut() = seed_xa;

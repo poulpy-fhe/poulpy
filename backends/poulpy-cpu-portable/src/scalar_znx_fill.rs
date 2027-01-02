@@ -120,7 +120,7 @@ pub fn scalar_znx_fill_distribution_portable<P: PRNG, D: HostDataMut, W: ZnxWord
     dist: Distribution,
     seed: &PrivateSeed,
 ) {
-    dist.check_fill(res, res_col);
+    dist.check_fill(1, res, res_col);
     let column = res.at_mut(res_col, 0);
     match dist {
         Distribution::TernaryFixed(hw) => fill_fixed_weight::<P, W>(column, hw, true, seed),

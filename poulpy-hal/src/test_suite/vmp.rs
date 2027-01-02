@@ -86,6 +86,7 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                         for col_in in 0..cols_in {
                             for col in 0..cols_out {
                                 module_ref.vec_znx_fill_uniform_source(
+                                    1,
                                     base2k,
                                     size_out * base2k,
                                     &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat_ref_backend, row, col_in),
@@ -149,6 +150,7 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
 
                     for j in 0..cols_out {
                         module_ref.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<BR, Rg>(&mut res_small_ref_backend),
                             base2k,
                             size_out * base2k,
@@ -157,10 +159,11 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                             &res_big_ref.to_backend_ref(),
                             base2k,
                             j,
-                            None,
+                            &mut [],
                             &mut scratch_ref_setup.arena(),
                         );
                         module_test.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<BT, Rg>(&mut res_small_test_backend),
                             base2k,
                             size_out * base2k,
@@ -169,7 +172,7 @@ pub fn test_vmp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                             &res_big_test.to_backend_ref(),
                             base2k,
                             j,
-                            None,
+                            &mut [],
                             &mut scratch_test_setup.arena(),
                         );
                     }
@@ -252,6 +255,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     for j in 0..cols_in {
                         module_ref.vec_znx_dft_apply(
                             1,
+                            1,
                             0,
                             &mut a_dft_ref.to_backend_mut(),
                             j,
@@ -259,6 +263,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                             j,
                         );
                         module_test.vec_znx_dft_apply(
+                            1,
                             1,
                             0,
                             &mut a_dft_test.to_backend_mut(),
@@ -279,11 +284,11 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                         let prefix_size = size_in - 1;
                         let mut a_dft_ref = a_dft_ref.to_backend_mut();
                         let mut prefix_ref = a_dft_ref.with_limb_range_mut(0, prefix_size);
-                        module_ref.vec_znx_dft_zero(&mut prefix_ref, 0);
+                        module_ref.vec_znx_dft_zero(1, &mut prefix_ref, 0);
 
                         let mut a_dft_test = a_dft_test.to_backend_mut();
                         let mut prefix_test = a_dft_test.with_limb_range_mut(0, prefix_size);
-                        module_test.vec_znx_dft_zero(&mut prefix_test, 0);
+                        module_test.vec_znx_dft_zero(1, &mut prefix_test, 0);
                     }
 
                     assert_eq!(a.digest_u64(), a_digest);
@@ -293,6 +298,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                         for col_in in 0..cols_in {
                             for col in 0..cols_out {
                                 module_ref.vec_znx_fill_uniform_source(
+                                    1,
                                     base2k,
                                     size_out * base2k,
                                     &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat_ref_backend, row, col_in),
@@ -358,6 +364,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
 
                     for j in 0..cols_out {
                         module_ref.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<BR, Rg>(&mut res_small_ref_backend),
                             base2k,
                             size_out * base2k,
@@ -366,10 +373,11 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                             &res_big_ref.to_backend_ref(),
                             base2k,
                             j,
-                            None,
+                            &mut [],
                             &mut scratch_ref_setup.arena(),
                         );
                         module_test.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<BT, Rg>(&mut res_small_test_backend),
                             base2k,
                             size_out * base2k,
@@ -378,7 +386,7 @@ pub fn test_vmp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                             &res_big_test.to_backend_ref(),
                             base2k,
                             j,
-                            None,
+                            &mut [],
                             &mut scratch_test_setup.arena(),
                         );
                     }
@@ -422,6 +430,7 @@ where
                 for col_in in 0..cols_in {
                     for col in 0..cols_out {
                         module.vec_znx_fill_uniform_source(
+                            1,
                             params.base2k,
                             size * params.base2k,
                             &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat, row, col_in),
@@ -760,6 +769,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
         for col_in in 0..cols_in {
             for col in 0..cols_out {
                 module_ref.vec_znx_fill_uniform_source(
+                    1,
                     base2k,
                     mat_size * base2k,
                     &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat_ref_backend, row, col_in),
@@ -777,6 +787,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
     for j in 0..cols_in {
         module_ref.vec_znx_dft_apply(
             1,
+            1,
             0,
             &mut a_dft_ref.to_backend_mut(),
             j,
@@ -784,6 +795,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             j,
         );
         module_test.vec_znx_dft_apply(
+            1,
             1,
             0,
             &mut a_dft_test.to_backend_mut(),
@@ -798,6 +810,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
     for j in 0..cols_out {
         module_ref.vec_znx_dft_apply(
             1,
+            1,
             0,
             &mut res_init_dft_ref.to_backend_mut(),
             j,
@@ -805,6 +818,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             j,
         );
         module_test.vec_znx_dft_apply(
+            1,
             1,
             0,
             &mut res_init_dft_test.to_backend_mut(),
@@ -846,8 +860,15 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
         &mut scratch_test_apply.arena(),
     );
     for j in 0..cols_out {
-        module_ref.vec_znx_dft_add_assign(&mut res_apply_ref.to_backend_mut(), j, &res_init_dft_ref.to_backend_ref(), j);
+        module_ref.vec_znx_dft_add_assign(
+            1,
+            &mut res_apply_ref.to_backend_mut(),
+            j,
+            &res_init_dft_ref.to_backend_ref(),
+            j,
+        );
         module_test.vec_znx_dft_add_assign(
+            1,
             &mut res_apply_test.to_backend_mut(),
             j,
             &res_init_dft_test.to_backend_ref(),
@@ -885,6 +906,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
 
     for j in 0..cols_out {
         module_ref.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BR, Rg>(&mut res_apply_small_ref),
             base2k,
             size_out * base2k,
@@ -893,10 +915,11 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_apply_big_ref.to_backend_ref(),
             base2k,
             j,
-            None,
+            &mut [],
             &mut scratch_ref_setup.arena(),
         );
         module_test.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BT, Rg>(&mut res_apply_small_test),
             base2k,
             size_out * base2k,
@@ -905,10 +928,11 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_apply_big_test.to_backend_ref(),
             base2k,
             j,
-            None,
+            &mut [],
             &mut scratch_test_setup.arena(),
         );
         module_ref.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BR, Rg>(&mut res_acc_small_ref),
             base2k,
             size_out * base2k,
@@ -917,10 +941,11 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_acc_big_ref.to_backend_ref(),
             base2k,
             j,
-            None,
+            &mut [],
             &mut scratch_ref_setup.arena(),
         );
         module_test.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BT, Rg>(&mut res_acc_small_test),
             base2k,
             size_out * base2k,
@@ -929,7 +954,7 @@ fn vmp_apply_dft_to_dft_add_case<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             &res_acc_big_test.to_backend_ref(),
             base2k,
             j,
-            None,
+            &mut [],
             &mut scratch_test_setup.arena(),
         );
     }
@@ -1012,6 +1037,7 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
         for col_in in 0..cols {
             for col in 0..cols {
                 module_ref.vec_znx_fill_uniform_source(
+                    1,
                     base2k,
                     size * base2k,
                     &mut MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut mat_ref_backend, row, col_in),
@@ -1066,6 +1092,7 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
 
     for j in 0..cols {
         module_ref.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
             base2k,
             size * base2k,
@@ -1074,10 +1101,11 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
             &res_big_ref.to_backend_ref(),
             base2k,
             j,
-            None,
+            &mut [],
             &mut scratch_ref_setup.arena(),
         );
         module_test.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
             base2k,
             size * base2k,
@@ -1086,7 +1114,7 @@ pub fn test_vmp_zero<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_sui
             &res_big_test.to_backend_ref(),
             base2k,
             j,
-            None,
+            &mut [],
             &mut scratch_test_setup.arena(),
         );
     }
@@ -1124,6 +1152,7 @@ pub fn test_vmp_apply_dft_to_dft_rejects_column_mismatch<BE: crate::test_suite::
         for col_in in 0..cols {
             for col in 0..cols {
                 module.vec_znx_fill_uniform_source(
+                    1,
                     base2k,
                     size * base2k,
                     &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat, row, col_in),
@@ -1145,6 +1174,7 @@ pub fn test_vmp_apply_dft_to_dft_rejects_column_mismatch<BE: crate::test_suite::
         let mut dft: VecZnxDftOwned<BE, Rg> = module.vec_znx_dft_alloc(params.n, dft_cols, size);
         for col in 0..dft_cols {
             module.vec_znx_dft_apply(
+                1,
                 1,
                 0,
                 &mut dft.to_backend_mut(),

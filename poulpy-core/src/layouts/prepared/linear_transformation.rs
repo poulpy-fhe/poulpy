@@ -354,7 +354,7 @@ fn unprepared<BE: Backend, Rg: Ring>(operand: DiagonalOperand<'_, BE, Rg>) -> GL
 /// domain.
 ///
 /// The diagonals are already in convolution domain, so the whole giant step is
-/// handed to the backend as a single fused accumulation per output column: it
+/// handed to the backend as a single fused accumulation over the output columns: it
 /// sums all `baby ⊛ diagonal` terms with one reduction per output limb and
 /// writes `prod_dft` once. Leaves the `(r+1)` output columns in `prod_dft`.
 pub(crate) fn glwe_accumulate_prepared_baby_steps_dft<BE, M, P, L: BabyStepOperand<BE, Rg>, Rg: Ring>(
@@ -379,26 +379,24 @@ pub(crate) fn glwe_accumulate_prepared_baby_steps_dft<BE, M, P, L: BabyStepOpera
     assert_eq!(prod_dft.cols(), cols);
     assert_eq!(prod_dft.size(), res_dft_size);
 
-    for col in 0..cols {
-        let terms: Vec<CnvDftAccTerm<'_, BE, Rg>> = gs
-            .diagonals
-            .iter()
-            .map(|d| {
-                let diagonal = prepared(d.plaintext.operand());
-                let baby = lhs.baby(d.baby_galois);
-                assert_eq!(baby.cols(), cols);
-                assert_eq!(prod_dft_size(baby.size(), diagonal.size(), cnv_offset_hi), res_dft_size);
-                CnvDftAccTerm {
-                    a: baby.to_backend_ref(),
-                    a_col: col,
-                    b: diagonal.to_backend_ref(),
-                    b_col: 0,
-                    b_galois: 1,
-                }
-            })
-            .collect();
-        module.cnv_apply_dft_sum(cnv_offset_hi, prod_dft, col, &terms, scratch);
-    }
+    let mut terms: Vec<CnvDftAccTerm<'_, BE, Rg>> = gs
+        .diagonals
+        .iter()
+        .map(|d| {
+            let diagonal = prepared(d.plaintext.operand());
+            let baby = lhs.baby(d.baby_galois);
+            assert_eq!(baby.cols(), cols);
+            assert_eq!(prod_dft_size(baby.size(), diagonal.size(), cnv_offset_hi), res_dft_size);
+            CnvDftAccTerm {
+                a: baby.to_backend_ref(),
+                a_col: 0,
+                b: diagonal.to_backend_ref(),
+                b_col: 0,
+                b_galois: 1,
+            }
+        })
+        .collect();
+    module.cnv_apply_dft_sum(cols, cnv_offset_hi, prod_dft, 0, &mut terms, scratch);
 }
 
 /// PROD block for one giant step from an *unprepared* matrix: identical to
@@ -453,32 +451,12 @@ fn glwe_accumulate_unprepared_baby_steps_dft<BE, M, P, L: BabyStepOperand<BE, Rg
         // Stream the RHS: prepare this diagonal on the fly, then reuse the slot.
         module.cnv_pvec_right_prepare(&mut diagonal, &plaintext.data, &mut scratch_1.borrow());
 
-        for col in 0..cols {
-            if term_idx == 0 {
-                module.cnv_apply_dft(
-                    cnv_offset_hi,
-                    prod_dft,
-                    col,
-                    &baby.to_backend_ref(),
-                    col,
-                    &diagonal.to_backend_ref(),
-                    0,
-                    1,
-                    &mut scratch_1.borrow(),
-                );
-            } else {
-                module.cnv_apply_dft_add(
-                    cnv_offset_hi,
-                    prod_dft,
-                    col,
-                    &baby.to_backend_ref(),
-                    col,
-                    &diagonal.to_backend_ref(),
-                    0,
-                    1,
-                    &mut scratch_1.borrow(),
-                );
-            }
+        let (baby, diagonal) = (baby.to_backend_ref(), diagonal.to_backend_ref());
+        let scratch = &mut scratch_1.borrow();
+        if term_idx == 0 {
+            module.cnv_apply_dft(cols, cnv_offset_hi, prod_dft, 0, &baby, 0, &diagonal, 0, 0, 1, scratch);
+        } else {
+            module.cnv_apply_dft_add(cols, cnv_offset_hi, prod_dft, 0, &baby, 0, &diagonal, 0, 0, 1, scratch);
         }
     }
 }

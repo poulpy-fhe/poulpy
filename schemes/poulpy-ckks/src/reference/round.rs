@@ -182,6 +182,7 @@ pub fn shaped_round_reference<BE, Rg>(
     let (mut sum, mut scratch) = scratch.take_vec_znx_scratch::<Rg>(n, 1, size);
     for col in 0..a.cols() {
         module.vec_znx_normalize(
+            1,
             &mut low.to_backend_mut(),
             lambda,
             lambda,
@@ -202,6 +203,7 @@ pub fn shaped_round_reference<BE, Rg>(
         );
         // `κ·2^-λ − c·2^-2λ` at radix `λ`, scaled to `κ·2^-k − c·2^-(k+λ)`.
         module.vec_znx_normalize(
+            1,
             &mut correction.to_backend_mut(),
             a_base2k,
             size * a_base2k,
@@ -212,8 +214,9 @@ pub fn shaped_round_reference<BE, Rg>(
             0,
             &mut scratch.borrow(),
         );
-        module.vec_znx_add(&mut sum.to_backend_mut(), 0, a, col, &correction.to_backend_ref(), 0);
+        module.vec_znx_add(1, &mut sum.to_backend_mut(), 0, a, col, &correction.to_backend_ref(), 0);
         module.vec_znx_normalize(
+            1,
             res,
             res_base2k,
             res_k,

@@ -65,9 +65,10 @@ pub fn precision_limbs<'a, BE: Backend, Rg: Ring>(
     (live > 0).then(|| vec_znx_backend_ref_from_ref::<BE, Rg>(a).window_limbs(0, 1, live))
 }
 
-/// Scratch of [`gglwe_gadget_dft_apply`]: none for whole-limb digits.
+/// Scratch of [`gglwe_gadget_dft_apply`] on `cols` columns: none for whole-limb digits.
 pub fn gglwe_gadget_dft_apply_tmp_bytes<BE, M>(
     module: &M,
+    cols: usize,
     base2k: Base2K,
     k_digit: TorusPrecision,
     dnum: Dnum,
@@ -82,13 +83,13 @@ where
         0
     } else {
         let size: usize = gglwe_gadget_input_size(base2k, k_digit, dnum, a_k, a_size);
-        BE::scratch_aligned(BE::vec_znx_bytes_of(module.n(), 1, size)) + module.vec_znx_gadget_decompose_tmp_bytes()
+        BE::scratch_aligned(BE::vec_znx_bytes_of(module.n(), cols, size)) + module.vec_znx_gadget_decompose_tmp_bytes()
     }
 }
 
-/// DFT of `a[a_col]`, at radix `base2k` and precision `a_k`, into `res[res_col]`
-/// as the operand of a gadget product with digits of `k_digit` bits; `res`
-/// holds at least [`gglwe_gadget_input_size`] limbs.
+/// DFT of the `cols` columns of `a` from `a_col`, at radix `base2k` and precision `a_k`, into those of `res` from
+/// `res_col`, as the operand of a gadget product with digits of `k_digit` bits; `res` holds at least
+/// [`gglwe_gadget_input_size`] limbs.
 ///
 /// Whole-limb digits transform the input as is, exactly as before. Other
 /// widths first lay the limbs `a_k` covers ([`precision_limbs`]) out on
@@ -97,6 +98,7 @@ where
 #[allow(clippy::too_many_arguments)]
 pub fn gglwe_gadget_dft_apply<BE, M, Rg: Ring>(
     module: &M,
+    cols: usize,
     res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
     res_col: usize,
     a: &VecZnxBackendRef<'_, BE, Rg>,
@@ -110,8 +112,84 @@ pub fn gglwe_gadget_dft_apply<BE, M, Rg: Ring>(
     BE: Backend,
     M: VecZnxDftApply<BE, Rg> + VecZnxGadgetDecompose<BE, Rg>,
 {
+    gadget_dft_apply_with(
+        module,
+        cols,
+        res,
+        a,
+        a_col,
+        base2k,
+        k_digit,
+        dnum,
+        a_k,
+        scratch,
+        |res, a, a_col| module.vec_znx_dft_apply(cols, 1, 0, res, res_col, a, a_col),
+    )
+}
+
+/// [`gglwe_gadget_dft_apply`] of the columns of `a` from `a_col` on taken in the order `order`, a permutation of their
+/// ranks: column `a_col + order[c]` goes into column `res_col + c`.
+///
+/// # Panics
+///
+/// On a rank that is not below `order.len()`.
+#[allow(clippy::too_many_arguments)]
+pub fn gglwe_gadget_dft_apply_ordered<BE, M, Rg: Ring>(
+    module: &M,
+    order: &[usize],
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    res_col: usize,
+    a: &VecZnxBackendRef<'_, BE, Rg>,
+    a_col: usize,
+    base2k: Base2K,
+    k_digit: TorusPrecision,
+    dnum: Dnum,
+    a_k: TorusPrecision,
+    scratch: &mut ScratchArena<'_, BE>,
+) where
+    BE: Backend,
+    M: VecZnxDftApply<BE, Rg> + VecZnxGadgetDecompose<BE, Rg>,
+{
+    assert!(
+        order.iter().all(|&rank| rank < order.len()),
+        "gadget operand: the order names a column it does not read"
+    );
+    gadget_dft_apply_with(
+        module,
+        order.len(),
+        res,
+        a,
+        a_col,
+        base2k,
+        k_digit,
+        dnum,
+        a_k,
+        scratch,
+        |res, a, a_col| module.vec_znx_dft_apply_columns_ordered(1, 0, res, res_col, a, a_col, order),
+    )
+}
+
+/// Runs `transform` on the vector that holds the digits of the `cols` columns of `a` from `a_col` on, and the column it
+/// holds the first of them in: `a` itself under whole-limb digits.
+#[allow(clippy::too_many_arguments)]
+fn gadget_dft_apply_with<BE, M, Rg: Ring>(
+    module: &M,
+    cols: usize,
+    res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
+    a: &VecZnxBackendRef<'_, BE, Rg>,
+    a_col: usize,
+    base2k: Base2K,
+    k_digit: TorusPrecision,
+    dnum: Dnum,
+    a_k: TorusPrecision,
+    scratch: &mut ScratchArena<'_, BE>,
+    transform: impl FnOnce(&mut VecZnxDftBackendMut<'_, BE, Rg>, &VecZnxBackendRef<'_, BE, Rg>, usize),
+) where
+    BE: Backend,
+    M: VecZnxGadgetDecompose<BE, Rg>,
+{
     if digits_aligned(base2k, k_digit) {
-        module.vec_znx_dft_apply(1, 0, res, res_col, a, a_col);
+        transform(res, a, a_col);
         return;
     }
     let size: usize = gglwe_gadget_input_size(base2k, k_digit, dnum, a_k, a.size());
@@ -124,8 +202,9 @@ pub fn gglwe_gadget_dft_apply<BE, M, Rg: Ring>(
     let Some(a_live) = precision_limbs::<BE, Rg>(a, base2k, a_k).filter(|_| size > 0) else {
         return;
     };
-    let (mut digits, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n(), 1, size);
+    let (mut digits, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n(), cols, size);
     module.vec_znx_gadget_decompose(
+        cols,
         &mut digits,
         0,
         &a_live,
@@ -134,7 +213,7 @@ pub fn gglwe_gadget_dft_apply<BE, M, Rg: Ring>(
         k_digit.as_usize(),
         &mut scratch_1.borrow(),
     );
-    module.vec_znx_dft_apply(1, 0, res, res_col, &digits.to_backend_ref(), 0);
+    transform(res, &digits.to_backend_ref(), 0);
 }
 
 /// Practical limb window used for an immediately normalized GGLWE/VMP product.
@@ -321,7 +400,19 @@ pub fn gglwe_gadget_row_plaintext<BE, Rg: Ring>(
 {
     let position: usize = gglwe_gadget_row_position(k, row, k_digit, k_offset);
     let src = poulpy_hal::layouts::scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(pt);
-    BE::vec_znx_normalize(module, res, base2k, k, 1 - position as i64, res_col, &src, 1, pt_col, scratch);
+    BE::vec_znx_normalize(
+        module,
+        1,
+        res,
+        base2k,
+        k,
+        1 - position as i64,
+        res_col,
+        &src,
+        1,
+        pt_col,
+        scratch,
+    );
 }
 
 /// Bit position of gadget row `row`, refused unless it lies within the precision `k`.
@@ -376,38 +467,38 @@ pub fn gglwe_gadget_dft_apply_from_dft<BE, M, K, Rg: Ring>(
     let mask_small_size = a.size().min(output_size);
     let (k_digit, dnum) = (key.k_digit(), key.dnum());
     let mask_k = TorusPrecision((mask_small_size * key_base2k) as u32);
-    let (mut col_small, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n(), 1, mask_small_size);
-    for c in 0..rank {
-        module.vec_znx_idft_normalize(
-            &mut col_small,
-            key_base2k,
-            mask_small_size * key_base2k,
-            0,
-            0,
-            a,
-            c + 1,
-            a_base2k,
-            None,
-            None,
-            &mut scratch_1.borrow(),
-        );
-        gglwe_gadget_dft_apply(
-            module,
-            res,
-            c,
-            &col_small.to_backend_ref(),
-            0,
-            key.base2k(),
-            k_digit,
-            dnum,
-            mask_k,
-            &mut scratch_1.borrow(),
-        );
-    }
+    let (mut mask_small, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n(), rank, mask_small_size);
+    module.vec_znx_idft_normalize(
+        rank,
+        &mut mask_small,
+        key_base2k,
+        mask_small_size * key_base2k,
+        0,
+        0,
+        a,
+        1,
+        a_base2k,
+        None,
+        &mut [],
+        &mut scratch_1.borrow(),
+    );
+    gglwe_gadget_dft_apply(
+        module,
+        rank,
+        res,
+        0,
+        &mask_small.to_backend_ref(),
+        0,
+        key.base2k(),
+        k_digit,
+        dnum,
+        mask_k,
+        &mut scratch_1.borrow(),
+    );
 }
 
-/// Scratch of [`gglwe_gadget_dft_apply_from_dft`]: one normalized mask column beside its inverse
-/// transform and its gadget layout.
+/// Scratch of [`gglwe_gadget_dft_apply_from_dft`]: the normalized mask columns beside an inverse
+/// transform and their gadget layouts.
 pub fn gglwe_gadget_dft_apply_from_dft_tmp_bytes<BE, M, K>(module: &M, a_size: usize, output_size: usize, key_infos: &K) -> usize
 where
     BE: Backend,
@@ -417,11 +508,13 @@ where
     let mask_small_size = a_size.min(output_size);
     let (base2k, k_digit, dnum) = (key_infos.base2k(), key_infos.k_digit(), key_infos.dnum());
     let mask_k = TorusPrecision((mask_small_size * base2k.as_usize()) as u32);
-    BE::scratch_aligned(BE::vec_znx_bytes_of(key_infos.n().as_usize(), 1, mask_small_size))
+    let rank = key_infos.rank_in().as_usize();
+    BE::scratch_aligned(BE::vec_znx_bytes_of(key_infos.n().as_usize(), rank, mask_small_size))
         + module
             .vec_znx_idft_normalize_tmp_bytes(mask_small_size, a_size)
             .max(gglwe_gadget_dft_apply_tmp_bytes::<BE, _>(
                 module,
+                rank,
                 base2k,
                 k_digit,
                 dnum,

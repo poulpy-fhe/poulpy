@@ -14,7 +14,10 @@ use crate::layouts::{
     ScalarZnxToBackendRef, Standard, VecZnx, VecZnxBackendMut, VecZnxOwned,
 };
 use crate::oep::HalVecZnxImpl;
+use crate::prng::{PRNG, PRNGId};
+use crate::source::{PrivateSeed, Source};
 
+pub mod columns;
 pub mod convolution;
 pub mod derived;
 pub mod embed;
@@ -78,6 +81,30 @@ pub trait TestBackend<Rg: Ring = Standard>: Backend<ZnxWord = i64> + HalVecZnxIm
 impl<BE: Backend<ZnxWord = i64> + HalVecZnxImpl<Rg> + HalVecZnxImpl<Standard>, Rg: Ring> TestBackend<Rg> for BE {}
 
 pub use crate::layouts::{vec_znx_backend_mut, vec_znx_backend_ref};
+
+/// A source that draws `seed` as its first seed, for a test that fixes the seed of a column.
+pub fn source_of_seed(seed: &PrivateSeed) -> Source {
+    struct Replay(std::vec::IntoIter<u32>);
+    impl PRNG for Replay {
+        const ID: PRNGId = PRNGId::ChaCha8;
+
+        fn stream(seed: &PrivateSeed, _: u64) -> Self {
+            let words = seed.as_bytes().chunks_exact(4);
+            let words: Vec<u32> = words.map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
+            Self(words.into_iter())
+        }
+
+        fn next_u32(&mut self) -> u32 {
+            self.0.next().expect("the source of one seed draws one seed")
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            let (low, high) = (self.next_u32() as u64, self.next_u32() as u64);
+            low | high << 32
+        }
+    }
+    Source::from_prng::<Replay>(*seed.as_bytes())
+}
 
 /// A scratch arena of exactly `bytes`, every byte filled with `0xA5` so that an operation reading scratch it did not
 /// write, or needing more than its query reported, shows in the result.

@@ -30,6 +30,7 @@ pub(super) fn project_secret<BE: Backend<ZnxWord = i64> + BlindRotationDeclare>(
         let (mut pt, mut rest) = work.borrow().take_scalar_znx_scratch(module.n(), 1);
         for i in 0..src.n() {
             module.vec_znx_switch_ring(
+                1,
                 &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, _>(&mut pt),
                 0,
                 &coefficients,

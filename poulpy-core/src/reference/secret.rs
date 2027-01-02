@@ -7,10 +7,9 @@ use poulpy_hal::{
         VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
     },
     layouts::{
-        Backend, Module, Ring, ScratchArena, Standard, SvpPPolReborrowBackendMut, SvpPPolReborrowBackendRef,
-        VecZnxBigToBackendMut, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
-        scalar_znx_as_vec_znx_backend_mut_from_mut, scalar_znx_as_vec_znx_backend_ref_from_mut,
-        scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_backend_mut_from_mut, vec_znx_backend_ref_from_ref,
+        Backend, Module, Ring, ScratchArena, Standard, SvpPPolReborrowBackendMut, SvpPPolReborrowBackendRef, VecZnx,
+        VecZnxBackendRef, VecZnxBigToBackendRef, VecZnxDftToBackendRef, scalar_znx_as_vec_znx_backend_mut_from_mut,
+        scalar_znx_as_vec_znx_backend_ref_from_ref, vec_znx_backend_ref_from_ref,
     },
 };
 
@@ -20,7 +19,7 @@ use crate::{
     layouts::{
         Degree, GLWEInfos, GLWESecret, GLWESecretAlloc, GLWESecretPreparedToBackendMut, GLWESecretTensorPreparedToBackendMut,
         GLWESecretTensorToBackendMut, GLWESecretTensorToBackendRef, GLWESecretToBackendMut, GLWESecretToBackendRef, LWEInfos,
-        LWESecret, LWESecretAlloc, LWESecretToBackendMut, LWESecretToBackendRef, Rank, operand_degree, pair_index,
+        LWESecret, LWESecretAlloc, LWESecretToBackendMut, LWESecretToBackendRef, Rank, operand_degree,
     },
 };
 
@@ -91,9 +90,7 @@ where
                 res.rank() == other.rank(),
                 "glwe_secret_prepare: prepared secret rank differs from the source secret rank"
             );
-            for i in 0..res.rank().into() {
-                self.svp_ppol_prepare(&mut res.data, i, &other.data, i);
-            }
+            self.svp_ppol_prepare(res.rank().into(), &mut res.data, 0, &other.data, 0);
         }
 
         *res.dist_mut() = *other.dist();
@@ -116,9 +113,7 @@ where
                 res.data.cols() == cols,
                 "glwe_secret_tensor_prepare: prepared tensor column count differs from the source tensor"
             );
-            for i in 0..cols {
-                self.svp_ppol_prepare(&mut res.data, i, &other.data, i);
-            }
+            self.svp_ppol_prepare(cols, &mut res.data, 0, &other.data, 0);
         }
 
         *res.dist_mut() = *other.dist();
@@ -126,10 +121,11 @@ where
 
     fn glwe_secret_tensor_from_glwe_secret_tmp_bytes_reference(&self, rank: Rank) -> usize {
         let n: usize = self.n();
+        let pairs: usize = rank.as_usize() * (rank.as_usize() + 1) / 2;
         BE::scratch_aligned(self.glwe_secret_prepared_bytes_of(rank))
             + BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, rank.into(), 1))
-            + BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, 1, 1))
-            + BE::scratch_aligned(self.vec_znx_big_bytes_of(n, 1, 1))
+            + BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, pairs, 1))
+            + BE::scratch_aligned(self.vec_znx_big_bytes_of(n, pairs, 1))
             + self
                 .vec_znx_big_normalize_tmp_bytes()
                 .max(self.vec_znx_idft_apply_tmp_bytes())
@@ -163,23 +159,19 @@ where
             let scratch = scratch.borrow();
             let (mut a_prepared, scratch_1) = scratch.take_glwe_secret_prepared_scratch(a.n(), rank.into());
             let (mut a_dft, scratch_2) = scratch_1.take_vec_znx_dft_scratch(n, rank, 1);
-            let (mut a_ij_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(n, 1, 1);
-            let (mut a_ij_big_backend, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(n, 1, 1);
+            let pairs: usize = rank * (rank + 1) / 2;
+            let (mut a_ij_dft, scratch_3) = scratch_2.take_vec_znx_dft_scratch(n, pairs, 1);
+            let (mut a_ij_big, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(n, pairs, 1);
             {
                 let mut a_prepared_data = a_prepared.data.reborrow_backend_mut();
-                for i in 0..rank {
-                    self.svp_ppol_prepare(&mut a_prepared_data, i, a.data(), i);
-                }
+                self.svp_ppol_prepare(rank, &mut a_prepared_data, 0, a.data(), 0);
             }
             a_prepared.dist = *a.dist();
 
             let base2k: usize = 17;
 
             let a_backend_vec = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(a.data());
-            for i in 0..rank {
-                let mut a_dft_backend = a_dft.to_backend_mut();
-                self.vec_znx_dft_apply(1, 0, &mut a_dft_backend, i, &a_backend_vec, i);
-            }
+            self.vec_znx_dft_apply(rank, 1, 0, &mut a_dft, 0, &a_backend_vec, 0);
 
             let a_prepared_backend_ref = a_prepared.data.reborrow_backend_ref();
             // Tag of the base secret `a`, carried over as-is: the products below
@@ -189,39 +181,30 @@ where
 
             // sk_tensor = sk (x) sk
             // For example: (s0, s1) (x) (s0, s1) = (s0^2, s0s1, s1^2)
-            for i in 0..rank {
-                for j in i..rank {
-                    let idx: usize = pair_index(rank, i, j);
-                    let a_dft_ref = a_dft.to_backend_ref();
-                    {
-                        let mut a_ij_dft_backend = a_ij_dft.to_backend_mut();
-                        self.svp_apply_dft_to_dft(&mut a_ij_dft_backend, 0, &a_prepared_backend_ref, j, &a_dft_ref, i);
-                    }
-                    self.vec_znx_idft_apply(
-                        &mut a_ij_big_backend.to_backend_mut(),
-                        0,
-                        &a_ij_dft.to_backend_ref(),
-                        0,
-                        &mut scratch_4.borrow(),
-                    );
-                    {
-                        let a_ij_big = a_ij_big_backend.to_backend_ref();
-                        let res_k = res_backend.size() * base2k;
-                        self.vec_znx_big_normalize(
-                            &mut res_backend,
-                            base2k,
-                            res_k,
-                            0,
-                            idx,
-                            &a_ij_big,
-                            base2k,
-                            0,
-                            None,
-                            &mut scratch_4.borrow(),
-                        );
-                    }
-                }
-            }
+            let a_dft_ref = a_dft.to_backend_ref();
+            self.svp_apply_dft_to_dft_pairs(rank, &mut a_ij_dft, 0, &a_prepared_backend_ref, 0, &a_dft_ref, 0);
+            self.vec_znx_idft_apply(
+                pairs,
+                &mut a_ij_big,
+                0,
+                &a_ij_dft.to_backend_ref(),
+                0,
+                &mut scratch_4.borrow(),
+            );
+            let res_k = res_backend.size() * base2k;
+            self.vec_znx_big_normalize(
+                pairs,
+                &mut res_backend,
+                base2k,
+                res_k,
+                0,
+                0,
+                &a_ij_big.to_backend_ref(),
+                base2k,
+                0,
+                &mut [],
+                &mut scratch_4,
+            );
         }
         scratch.wipe(tmp_bytes);
         // Backend views carry copied metadata; commit to the owning object.
@@ -237,7 +220,7 @@ where
         let mut res = self.glwe_secret_alloc(Rank(1));
         {
             let mut res_ref = GLWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut res);
-            self.scalar_znx_automorphism(-1, res_ref.data_mut(), 0, src.data(), 0);
+            self.scalar_znx_automorphism(1, -1, res_ref.data_mut(), 0, src.data(), 0);
         }
         res.dist = src.dist;
         res
@@ -277,36 +260,26 @@ where
         let mut res: LWESecret<BE::OwnedBuf, BE::ZnxWord, Rg> = self.lwe_secret_alloc(lwe_n);
         {
             // Scratch secret shaped like the source (rank cols, ring N) so the
-            // per-column automorphism dimensions match. The result is then packed
-            // into the flat LWE secret via the backend copy op, truncating the
-            // last block when `target % n != 0`.
+            // automorphism dimensions match. The result is then copied
+            // into the flat LWE secret, truncated to its dimension.
             let (mut tmp, _) = scratch.borrow().take_glwe_secret_scratch(src.n(), src.rank());
             {
                 let mut tmp_ref = GLWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut tmp);
-                for j in 0..rank {
-                    self.scalar_znx_automorphism(-1, tmp_ref.data_mut(), j, src.data(), j);
-                }
+                self.scalar_znx_automorphism(rank, -1, tmp_ref.data_mut(), 0, src.data(), 0);
             }
 
             let tmp_ref = GLWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut tmp);
             let mut res_ref = LWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut res);
-            let tmp_vz = scalar_znx_as_vec_znx_backend_ref_from_mut::<BE, Rg>(tmp_ref.data());
+            // The columns of a one-limb secret follow each other: together they are one flat column.
+            let flat: VecZnxBackendRef<'_, BE, Rg> = VecZnx::from_data(BE::view_ref_mut(&tmp_ref.data().data), rank * n, 1, 1);
             let mut res_vz = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(res_ref.data_mut());
-
-            let mut written: usize = 0;
-            for j in 0..rank {
-                if written >= target {
-                    break;
-                }
-                let take: usize = (target - written).min(n);
-                self.vec_znx_copy(
-                    &mut vec_znx_backend_mut_from_mut::<BE, Rg>(&mut res_vz).window_coeffs(written, take),
-                    0,
-                    &vec_znx_backend_ref_from_ref::<BE, Rg>(&tmp_vz).window_coeffs(0, take),
-                    j,
-                );
-                written += take;
-            }
+            self.vec_znx_copy(
+                1,
+                &mut res_vz,
+                0,
+                &vec_znx_backend_ref_from_ref::<BE, Rg>(&flat).window_coeffs(0, target),
+                0,
+            );
         }
         scratch.wipe(tmp_bytes);
         res.dist = src.dist;

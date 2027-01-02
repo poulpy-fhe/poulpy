@@ -9,8 +9,7 @@ use poulpy_hal::{
     },
     layouts::{
         Backend, CnvDftAccTerm, CnvPVecLToBackendRef, CnvPVecRToBackendRef, Module, Ring, ScratchArena, Standard,
-        VecZnxBigToBackendRef, VecZnxDftBackendMut, VecZnxDftToBackendMut, VecZnxDftToBackendRef, VecZnxToBackendMut,
-        VecZnxToBackendRef, vec_znx_backend_ref_from_mut,
+        VecZnxBigToBackendRef, VecZnxDftBackendMut, VecZnxDftToBackendRef, VecZnxToBackendRef, vec_znx_backend_ref_from_mut,
     },
 };
 
@@ -120,16 +119,16 @@ where
         + VecZnxRsh<BE, Rg>
         + VecZnxRshTmpBytes,
 {
-    /// One column's sum, inverse transform and normalization: the call transforms no operand.
+    /// The sums of the columns, their inverse transforms and normalizations: the call transforms no operand.
     fn glwe_mul_prepared_plain_sum_tmp_bytes_reference<R>(&self, res: &R, a_size: usize, b_size: usize) -> usize
     where
         R: GLWEInfos,
     {
-        let n = operand_degree(self.n(), &[res.n()]);
+        let (n, cols) = (operand_degree(self.n(), &[res.n()]), res.rank().as_usize() + 1);
         let res_dft_size = a_size + b_size;
-        self.vec_znx_dft_bytes_of(n, 1, res_dft_size)
+        self.vec_znx_dft_bytes_of(n, cols, res_dft_size)
             + self.cnv_apply_dft_sum_tmp_bytes(0, res_dft_size, a_size, b_size).max(
-                self.vec_znx_big_bytes_of(n, 1, res_dft_size)
+                self.vec_znx_big_bytes_of(n, cols, res_dft_size)
                     + self
                         .vec_znx_idft_apply_tmp_bytes()
                         .max(self.vec_znx_big_normalize_tmp_bytes()),
@@ -164,50 +163,44 @@ where
         let (res_base2k, res_k, base2k) = (res.base2k().as_usize(), res.k().as_usize(), base2k.as_usize());
         let (cnv_offset_hi, cnv_offset_lo) = cnv_offset_to_limb_offset(cnv_offset, base2k);
         let res_dft_size = a_size + b_size - cnv_offset_hi;
-        let mut terms = Vec::with_capacity(a.len());
-        for col in 0..cols {
-            column_terms(&mut terms, col, a, b, galois);
-            let (mut res_dft, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(n, 1, res_dft_size);
-            {
-                let mut res_dft_backend = res_dft.to_backend_mut();
-                self.cnv_apply_dft_sum(cnv_offset_hi, &mut res_dft_backend, 0, &terms, &mut scratch_1);
-            }
-            let (mut res_big, mut scratch_2) = scratch_1.take_vec_znx_big_scratch(n, 1, res_dft_size);
-            self.vec_znx_idft_apply(&mut res_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch_2.borrow());
-            let mut res_backend = res.to_backend_mut();
-            self.vec_znx_big_normalize(
-                &mut res_backend.data,
-                res_base2k,
-                res_k,
-                cnv_offset_lo,
-                col,
-                &res_big.to_backend_ref(),
-                base2k,
-                0,
-                None,
-                &mut scratch_2.borrow(),
-            );
-        }
+        let mut terms = column_terms(a, b, galois);
+        let (mut res_dft, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(n, cols, res_dft_size);
+        self.cnv_apply_dft_sum(cols, cnv_offset_hi, &mut res_dft, 0, &mut terms, &mut scratch_1);
+        let (mut res_big, mut scratch_2) = scratch_1.take_vec_znx_big_scratch(n, cols, res_dft_size);
+        self.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch_2.borrow());
+        self.vec_znx_big_normalize(
+            cols,
+            &mut res.to_backend_mut().data,
+            res_base2k,
+            res_k,
+            cnv_offset_lo,
+            0,
+            &res_big.to_backend_ref(),
+            base2k,
+            0,
+            &mut [],
+            &mut scratch_2,
+        );
     }
 
-    /// One column's sum, on at least one limb more than `res`, then either the shifted column of `res` and the fused
+    /// The sums of the columns, on at least one limb more than `res`, then either the shifted `res` and the fused
     /// inverse transform, or the lossless inverse transform, `res` added, and the normalization.
     fn glwe_mul_prepared_plain_sum_add_tmp_bytes_reference<R>(&self, res: &R, a_size: usize, b_size: usize) -> usize
     where
         R: GLWEInfos,
     {
-        let n = operand_degree(self.n(), &[res.n()]);
+        let (n, cols) = (operand_degree(self.n(), &[res.n()]), res.rank().as_usize() + 1);
         let (res_dft_size, addend_size) = ((a_size + b_size).max(res.size() + 1), res.size() + 1);
         let sum_size = (res_dft_size + 1).max(res.size());
-        let shifted = BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, addend_size))
+        let shifted = BE::scratch_aligned(BE::vec_znx_bytes_of(n, cols, addend_size))
             + self
                 .vec_znx_rsh_tmp_bytes(addend_size)
                 .max(self.vec_znx_idft_normalize_tmp_bytes(res.size(), res_dft_size));
-        let lossless = BE::scratch_aligned(BE::vec_znx_bytes_of(n, 1, sum_size))
+        let lossless = BE::scratch_aligned(BE::vec_znx_bytes_of(n, cols, sum_size))
             + self
                 .vec_znx_idft_normalize_tmp_bytes(sum_size, res_dft_size)
                 .max(self.vec_znx_normalize_tmp_bytes());
-        BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, 1, res_dft_size))
+        BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, cols, res_dft_size))
             + self
                 .cnv_apply_dft_sum_tmp_bytes(0, res_dft_size, a_size, b_size)
                 .max(shifted)
@@ -244,84 +237,74 @@ where
         // Limbs past the product are zero, and the fused inverse transform reads only as many limbs of its addend.
         let res_dft_size = (a_size + b_size - cnv_offset_hi).max(res.size() + 1);
         let canonical = res.is_canonical();
-        let mut terms = Vec::with_capacity(a.len());
-        for col in 0..cols {
-            column_terms(&mut terms, col, a, b, galois);
-            let (mut res_dft, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(n, 1, res_dft_size);
-            self.cnv_apply_dft_sum(cnv_offset_hi, &mut res_dft.to_backend_mut(), 0, &terms, &mut scratch_1);
-            if cnv_offset_lo >= 0 {
-                // `res` enters the fused inverse transform scaled by `2^-cnv_offset_lo`: fewer bits than a limb, exact
-                // on one more limb.
-                let (mut addend, mut scratch_2) = scratch_1.take_vec_znx_scratch(n, 1, res.size() + 1);
-                {
-                    let res_backend = res.to_backend_mut();
-                    let res_data = vec_znx_backend_ref_from_mut::<BE, Rg>(&res_backend.data);
-                    let bits = cnv_offset_lo as usize;
-                    // No bit to shift out, and no digit past the addend: `res` as it is.
-                    if bits == 0 && (canonical || res_data.size() <= addend.size()) {
-                        self.vec_znx_copy(&mut addend.to_backend_mut(), 0, &res_data, col);
-                    } else {
-                        self.vec_znx_rsh(
-                            base2k,
-                            bits,
-                            &mut addend.to_backend_mut(),
-                            0,
-                            &res_data,
-                            col,
-                            &mut scratch_2.borrow(),
-                        );
-                    }
+        let mut terms = column_terms(a, b, galois);
+        let (mut res_dft, mut scratch_1) = scratch.borrow().take_vec_znx_dft_scratch(n, cols, res_dft_size);
+        self.cnv_apply_dft_sum(cols, cnv_offset_hi, &mut res_dft, 0, &mut terms, &mut scratch_1);
+        if cnv_offset_lo >= 0 {
+            // `res` enters the fused inverse transform scaled by `2^-cnv_offset_lo`: fewer bits than a limb, exact
+            // on one more limb.
+            let (mut addend, mut scratch_2) = scratch_1.take_vec_znx_scratch(n, cols, res.size() + 1);
+            {
+                let res_backend = res.to_backend_mut();
+                let res_data = vec_znx_backend_ref_from_mut::<BE, Rg>(&res_backend.data);
+                let bits = cnv_offset_lo as usize;
+                // No bit to shift out, and no digit past the addend: `res` as it is.
+                if bits == 0 && (canonical || res_data.size() <= addend.size()) {
+                    self.vec_znx_copy(cols, &mut addend, 0, &res_data, 0);
+                } else {
+                    self.vec_znx_rsh(cols, base2k, bits, &mut addend, 0, &res_data, 0, &mut scratch_2.borrow());
                 }
-                let mut res_backend = res.to_backend_mut();
-                self.vec_znx_idft_normalize(
-                    &mut res_backend.data,
-                    base2k,
-                    res_k,
-                    cnv_offset_lo,
-                    col,
-                    &mut res_dft.to_backend_mut(),
-                    0,
-                    base2k,
-                    Some((&addend.to_backend_ref(), 0)),
-                    None,
-                    &mut scratch_2.borrow(),
-                );
-            } else {
-                // Scaled down, the sum carries bits above the torus that no addend holds: it is rounded losslessly,
-                // one limb wider, then `res` is added and the total rounded once.
-                let sum_size = (res_dft_size + 1).max(res.size());
-                let (mut sum, mut scratch_2) = scratch_1.take_vec_znx_scratch(n, 1, sum_size);
-                self.vec_znx_idft_normalize(
-                    &mut sum.to_backend_mut(),
-                    base2k,
-                    sum_size * base2k,
-                    cnv_offset_lo,
-                    0,
-                    &mut res_dft.to_backend_mut(),
-                    0,
-                    base2k,
-                    None,
-                    None,
-                    &mut scratch_2.borrow(),
-                );
-                {
-                    let res_backend = res.to_backend_mut();
-                    let res_data = vec_znx_backend_ref_from_mut::<BE, Rg>(&res_backend.data);
-                    self.vec_znx_add_assign(&mut sum.to_backend_mut(), 0, &res_data, col);
-                }
-                let mut res_backend = res.to_backend_mut();
-                self.vec_znx_normalize(
-                    &mut res_backend.data,
-                    base2k,
-                    res_k,
-                    0,
-                    col,
-                    &sum.to_backend_ref(),
-                    base2k,
-                    0,
-                    &mut scratch_2.borrow(),
-                );
             }
+            self.vec_znx_idft_normalize(
+                cols,
+                &mut res.to_backend_mut().data,
+                base2k,
+                res_k,
+                cnv_offset_lo,
+                0,
+                &mut res_dft,
+                0,
+                base2k,
+                Some((&addend.to_backend_ref(), 0..cols)),
+                &mut [],
+                &mut scratch_2,
+            );
+        } else {
+            // Scaled down, the sum carries bits above the torus that no addend holds: it is rounded losslessly,
+            // one limb wider, then `res` is added and the total rounded once.
+            let sum_size = (res_dft_size + 1).max(res.size());
+            let (mut sum, mut scratch_2) = scratch_1.take_vec_znx_scratch(n, cols, sum_size);
+            self.vec_znx_idft_normalize(
+                cols,
+                &mut sum,
+                base2k,
+                sum_size * base2k,
+                cnv_offset_lo,
+                0,
+                &mut res_dft,
+                0,
+                base2k,
+                None,
+                &mut [],
+                &mut scratch_2.borrow(),
+            );
+            let mut res_backend = res.to_backend_mut();
+            {
+                let res_data = vec_znx_backend_ref_from_mut::<BE, Rg>(&res_backend.data);
+                self.vec_znx_add_assign(cols, &mut sum, 0, &res_data, 0);
+            }
+            self.vec_znx_normalize(
+                cols,
+                &mut res_backend.data,
+                base2k,
+                res_k,
+                0,
+                0,
+                &sum.to_backend_ref(),
+                base2k,
+                0,
+                &mut scratch_2,
+            );
         }
         res.set_canonical(true);
     }
@@ -355,11 +338,8 @@ where
         );
 
         let (cnv_offset_hi, _) = cnv_offset_to_limb_offset(cnv_offset, base2k.as_usize());
-        let mut terms = Vec::with_capacity(a.len());
-        for col in 0..cols {
-            column_terms(&mut terms, col, a, b, galois);
-            self.cnv_apply_dft_sum(cnv_offset_hi, res, col, &terms, &mut scratch.borrow());
-        }
+        let mut terms = column_terms(a, b, galois);
+        self.cnv_apply_dft_sum(cols, cnv_offset_hi, res, 0, &mut terms, scratch);
     }
 
     /// A one-column sum of `res_size` limbs, then the convolution sum into it.
@@ -392,36 +372,35 @@ where
         );
 
         let (cnv_offset_hi, _) = cnv_offset_to_limb_offset(cnv_offset, base2k.as_usize());
-        let mut terms = Vec::with_capacity(a.len());
+        // One column at a time: the query takes no column count.
+        let mut terms = column_terms(a, b, galois);
         for col in 0..cols {
-            column_terms(&mut terms, col, a, b, galois);
             let (mut sum, mut rest) = scratch.borrow().take_vec_znx_dft_scratch(n, 1, size);
-            self.cnv_apply_dft_sum(cnv_offset_hi, &mut sum.to_backend_mut(), 0, &terms, &mut rest);
-            self.vec_znx_dft_add_assign(res, col, &sum.to_backend_ref(), 0);
+            self.cnv_apply_dft_sum(1, cnv_offset_hi, &mut sum, 0, &mut terms, &mut rest);
+            self.vec_znx_dft_add_assign(1, res, col, &sum.to_backend_ref(), 0);
+            terms.iter_mut().for_each(|term| term.a_col += 1);
         }
     }
 }
 
-/// Refills `terms` with the convolution terms of column `col`.
-fn column_terms<'a, BE, AP, BP, Rg: Ring>(
-    terms: &mut Vec<CnvDftAccTerm<'a, BE, Rg>>,
-    col: usize,
-    a: &'a [&AP],
-    b: &'a [&BP],
-    galois: &[i64],
-) where
+/// The convolution terms of column 0: those of column `c` read column `c` of every left operand.
+fn column_terms<'a, BE, AP, BP, Rg: Ring>(a: &'a [&AP], b: &'a [&BP], galois: &[i64]) -> Vec<CnvDftAccTerm<'a, BE, Rg>>
+where
     BE: Backend,
     AP: CnvPVecLToBackendRef<BE, Rg>,
     BP: CnvPVecRToBackendRef<BE, Rg>,
 {
-    terms.clear();
-    terms.extend(a.iter().zip(b).zip(galois).map(|((ap, bp), &b_galois)| CnvDftAccTerm {
-        a: ap.to_backend_ref(),
-        a_col: col,
-        b: bp.to_backend_ref(),
-        b_col: 0,
-        b_galois,
-    }));
+    a.iter()
+        .zip(b)
+        .zip(galois)
+        .map(|((ap, bp), &b_galois)| CnvDftAccTerm {
+            a: ap.to_backend_ref(),
+            a_col: 0,
+            b: bp.to_backend_ref(),
+            b_col: 0,
+            b_galois,
+        })
+        .collect()
 }
 
 crate::reference_family! {

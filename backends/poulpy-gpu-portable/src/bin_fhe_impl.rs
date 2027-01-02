@@ -20,7 +20,7 @@ use poulpy_core::{
     },
 };
 use poulpy_hal::{
-    api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxDftBytesOf, VecZnxRotate},
+    api::{ScratchArenaTakeVecZnx, ScratchArenaTakeVecZnxDft, VecZnxDftBytesOf, VecZnxRotate, VecZnxZero},
     execution::{worker_count, worker_scratch_bytes},
     layouts::{Backend, Module, ScratchArena, Standard, VecZnxBackendMut, VmpPMatToBackendRef},
 };
@@ -32,7 +32,7 @@ use crate::{
     },
     hal_impl::{
         all_blocks, all_dft_blocks, column_mut, columns_mut, dft_column_mut, idft_columns, idft_normalize_columns_after_inverse,
-        pmat, zero_columns,
+        pmat,
     },
     module::handle,
     ntt4x30::{DftColumn, Pmat, Powers, block_product, forward},
@@ -143,10 +143,10 @@ fn rotate_by_blocks<RT: GpuRuntime>(
     scratch: &mut ScratchArena<'_, BE<RT>>,
 ) {
     let (n, cols, batch) = (module.n(), acc.cols(), switched.len());
-    zero_columns(acc);
+    module.vec_znx_zero(cols, acc, 0);
     let table = GLWEToBackendRef::<BE<RT>>::to_backend_ref(&lut.polynomials()[0]);
     for (rotation, switched) in switched.iter().enumerate() {
-        module.vec_znx_rotate(switched[0], acc, rotation * (cols / batch), table.data(), 0);
+        module.vec_znx_rotate(1, switched[0], acc, rotation * (cols / batch), table.data(), 0);
     }
     // The powers of `X` of the keys, those of the rotations side by side.
     let powers: Vec<u32> = (1..=brk.n_lwe().as_usize())

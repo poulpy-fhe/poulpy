@@ -55,6 +55,7 @@ fn main() {
     module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
     module.vec_znx_fill_uniform_source(
+        1,
         base2k.into(),
         pt_want.k().as_usize(),
         &mut <poulpy_hal::layouts::VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(

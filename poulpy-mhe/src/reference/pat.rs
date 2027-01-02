@@ -42,7 +42,7 @@ where
         let metadata = crate::metadata::aggregate_metadata(res.noise(), a.noise());
         let mut res_be = res.to_backend_mut();
         let a_be = a.to_backend_ref();
-        self.vec_znx_add_assign(res_be.data_mut(), 0, a_be.data(), 0);
+        self.vec_znx_add_assign(1, res_be.data_mut(), 0, a_be.data(), 0);
         drop(res_be);
         res.set_noise(metadata);
     }
@@ -66,7 +66,7 @@ where
             let (base2k, k): (usize, usize) = (res.base2k().into(), res.k().into());
             let mut res_be = res.to_backend_mut();
             let pat_be = pat.to_backend_ref();
-            self.vec_znx_normalize(res_be.data_mut(), base2k, k, 0, 0, pat_be.data(), base2k, 0, scratch);
+            self.vec_znx_normalize(1, res_be.data_mut(), base2k, k, 0, 0, pat_be.data(), base2k, 0, scratch);
         }
         // Seeded masks are uniform digits, already canonical.
         self.glwe_fill_mask_from_seed(res, *pat.seed());
@@ -128,7 +128,7 @@ where
         let (base2k, k): (usize, usize) = (res.base2k().into(), res.k().into());
         let mut res_be = res.to_backend_mut();
         // Seeded masks are uniform digits, already canonical: only the bodies are normalized.
-        self.mat_znx_normalize_assign(base2k, k, 0, res_be.data_mut(), 0, scratch);
+        self.mat_znx_normalize_assign(1, base2k, k, 0, res_be.data_mut(), 0, scratch);
         drop(res_be);
         res.set_noise(pat.noise());
     }
@@ -189,6 +189,7 @@ where
         let pat_be = pat.to_backend_ref();
         for col in 0..cols {
             self.mat_znx_normalize(
+                1,
                 res_be.data_mut(),
                 res_base2k,
                 res_k,

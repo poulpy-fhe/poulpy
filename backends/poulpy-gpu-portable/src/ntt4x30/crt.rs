@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     runtime::{Cell, GpuRuntime, Label, Word, launch_words},
-    znx::Column,
+    znx::{Column, Span},
 };
 
 /// `x * w mod q` in `[0, 2q)` for any 32-bit `x`, `ws = floor(w * 2^32 / q)`.
@@ -222,7 +222,9 @@ fn to_big_clearing_kernel<W: Word>(
     // Units per limb: `n`, or `n / 2 + 1` over the conjugate-invariant ring.
     per_limb: u32,
     limbs: u32,
+    cols: u32,
     res_base: u32,
+    res_step: u32,
     res_stride: u32,
     dft_base: u32,
     dft_stride: u32,
@@ -231,11 +233,18 @@ fn to_big_clearing_kernel<W: Word>(
     #[comptime] invariant: bool,
 ) {
     let pos = ABSOLUTE_POS as u32;
-    if pos < per_limb * limbs {
-        let limb = pos / per_limb;
+    if pos < per_limb * limbs * cols {
+        let mut limb = pos / per_limb;
         let i = pos - limb * per_limb;
+        // The columns of a limb follow each other.
+        let mut col = 0u32;
+        if cols != 1u32 {
+            let block = limb;
+            limb = block / cols;
+            col = block - limb * cols;
+        }
         let j = (n - i) & (n - 1u32);
-        let block = dft_base + limb * dft_stride;
+        let block = dft_base + limb * dft_stride + col * 4u32 * n;
         let mut lo = W::of(0u32);
         let mut hi = W::of(0u32);
         let mut lo_j = W::of(0u32);
@@ -259,11 +268,11 @@ fn to_big_clearing_kernel<W: Word>(
                 }
             }
         }
-        let index = res_base + limb * res_stride + 2u32 * i;
+        let index = res_base + col * res_step + limb * res_stride + 2u32 * i;
         res[index as usize] = lo;
         res[(index + 1u32) as usize] = hi;
         if invariant {
-            let index_j = res_base + limb * res_stride + 2u32 * j;
+            let index_j = res_base + col * res_step + limb * res_stride + 2u32 * j;
             res[index_j as usize] = lo_j;
             res[(index_j + 1u32) as usize] = hi_j;
         }
@@ -304,20 +313,27 @@ pub(crate) fn to_big<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &Column, d
     );
 }
 
-/// [`to_big`] from a temporary `dft`, every word of which it reads is zeroed:
+/// [`to_big`] of every column from a temporary `dft`, every word of which it reads is zeroed:
 /// the temporary leaves the call holding nothing it computed.
-pub(crate) fn to_big_clearing<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &Column, dft: &DftColumn) {
+pub(crate) fn to_big_clearing<'a, RT: GpuRuntime>(tables: RingTables<'_, RT>, res: impl Into<Span<'a>>, dft: &DftColumn) {
+    let Span {
+        first: res,
+        count: cols,
+        step,
+    } = res.into();
     assert!(res.n == dft.n, "reconstruction between different degrees");
     assert!(res.words == 2, "reconstruction writes `i128` values");
     assert!(dft.size <= res.size, "the temporary has no limb past the result's");
-    if res.size == 0 {
+    assert!(dft.cols == cols, "reconstruction between different column counts");
+    if res.size == 0 || cols == 0 {
         return;
     }
     let basis = tables.basis_or(res.n, &dft.binding);
     let per_limb = if tables.invariant() { res.n / 2 + 1 } else { res.n };
-    let units = per_limb * res.size;
+    let units = per_limb * res.size * cols;
+    let bytes = cols * (res.n * res.size * 16 + res.n * dft.size * 32);
     launch_words!(
-        RT, W, Label::CrtToBigClearing, res.n * res.size * 16 + res.n * dft.size * 32, to_big_clearing_kernel::<W>, (units, RT::GROUP, RT::GROUP);
+        RT, W, Label::CrtToBigClearing, bytes, to_big_clearing_kernel::<W>, (units, RT::GROUP, RT::GROUP);
         [
             res.binding => W,
             dft.binding => u32,
@@ -328,7 +344,9 @@ pub(crate) fn to_big_clearing<RT: GpuRuntime>(tables: RingTables<'_, RT>, res: &
             res.n as u32,
             per_limb as u32,
             res.size as u32,
+            cols as u32,
             res.base,
+            step,
             res.stride,
             dft.base,
             dft.stride,

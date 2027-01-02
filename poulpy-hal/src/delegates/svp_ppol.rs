@@ -45,12 +45,13 @@ impl_svp_delegate!(
     SvpPPolPrepare<B, Rg>,
     fn svp_ppol_prepare(
         &self,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, B, Rg>,
         a_col: usize,
     ) {
-        B::svp_ppol_prepare(self, res, res_col, a, a_col);
+        B::svp_ppol_prepare(self, cols, res, res_col, a, a_col)
     }
 );
 
@@ -58,12 +59,13 @@ impl_svp_delegate!(
     SvpPPolCopy<B, Rg>,
     fn svp_ppol_copy(
         &self,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, B, Rg>,
         a_col: usize,
     ) {
-        B::svp_ppol_copy(self, res, res_col, a, a_col);
+        B::svp_ppol_copy(self, cols, res, res_col, a, a_col)
     }
 );
 
@@ -71,7 +73,7 @@ impl_svp_delegate!(
     SvpApplyDft<B, Rg>,
     fn svp_apply_dft(
         &self,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        cols: usize, res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, B, Rg>,
         a_col: usize,
@@ -79,7 +81,7 @@ impl_svp_delegate!(
         b_col: usize,
         scratch: &mut ScratchArena<'_, B>,
     ) {
-        B::svp_apply_dft(self, res, res_col, a, a_col, b, b_col, scratch);
+        B::svp_apply_dft(self, cols, res, res_col, a, a_col, b, b_col, scratch);
     }
 );
 
@@ -94,6 +96,21 @@ impl_svp_delegate!(
     SvpApplyDftToDft<B, Rg>,
     fn svp_apply_dft_to_dft(
         &self,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &SvpPPolBackendRef<'_, B, Rg>,
+        a_col: usize,
+        a_step: usize,
+        b: &VecZnxDftBackendRef<'_, B, Rg>,
+        b_col: usize,
+    ) {
+        B::svp_apply_dft_to_dft(self, cols, res, res_col, a, a_col, a_step, b, b_col)
+    }
+
+    fn svp_apply_dft_to_dft_pairs(
+        &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, B, Rg>,
@@ -101,7 +118,7 @@ impl_svp_delegate!(
         b: &VecZnxDftBackendRef<'_, B, Rg>,
         b_col: usize,
     ) {
-        B::svp_apply_dft_to_dft(self, res, res_col, a, a_col, b, b_col);
+        B::svp_apply_dft_to_dft_pairs(self, cols, res, res_col, a, a_col, b, b_col)
     }
 );
 
@@ -109,11 +126,13 @@ impl_svp_delegate!(
     SvpApplyDftToDftAssign<B, Rg>,
     fn svp_apply_dft_to_dft_assign(
         &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, B, Rg>,
         a_col: usize,
+        a_step: usize,
     ) {
-        B::svp_apply_dft_to_dft_assign(self, res, res_col, a, a_col);
+        B::svp_apply_dft_to_dft_assign(self, cols, res, res_col, a, a_col, a_step)
     }
 );

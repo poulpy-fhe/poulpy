@@ -198,6 +198,7 @@ pub fn test_glwe_hoisted_baby_rotations_match_automorphism<BE: crate::test_suite
     module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
     module.vec_znx_fill_uniform_source(
+        1,
         in_base2k,
         pt.k().as_usize(),
         &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -380,6 +381,7 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
             let right_ref = right_prepared.to_backend_ref();
 
             module.cnv_apply_dft(
+                1,
                 0,
                 &mut have_dft.to_backend_mut(),
                 0,
@@ -387,10 +389,12 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 col,
                 &right_ref,
                 0,
+                0,
                 1,
                 &mut scratch.borrow(),
             );
             module.vec_znx_idft_apply(
+                1,
                 &mut have_big.to_backend_mut(),
                 0,
                 &have_dft.to_backend_ref(),
@@ -398,6 +402,7 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 &mut scratch.borrow(),
             );
             module.vec_znx_big_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut have),
                 ct.base2k().as_usize(),
                 ct.k().as_usize(),
@@ -406,11 +411,12 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 &have_big.to_backend_ref(),
                 ct.base2k().as_usize(),
                 0,
-                None,
+                &mut [],
                 &mut scratch.borrow(),
             );
 
             module.cnv_apply_dft(
+                1,
                 0,
                 &mut want_dft.to_backend_mut(),
                 0,
@@ -418,10 +424,12 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 col,
                 &right_ref,
                 0,
+                0,
                 1,
                 &mut scratch.borrow(),
             );
             module.vec_znx_idft_apply(
+                1,
                 &mut want_big.to_backend_mut(),
                 0,
                 &want_dft.to_backend_ref(),
@@ -429,6 +437,7 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 &mut scratch.borrow(),
             );
             module.vec_znx_big_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
                 ct.base2k().as_usize(),
                 ct.k().as_usize(),
@@ -437,7 +446,7 @@ fn assert_hoisted_babies_match<BE: crate::test_suite::noise::TestBackend<Rg>, K:
                 &want_big.to_backend_ref(),
                 ct.base2k().as_usize(),
                 0,
-                None,
+                &mut [],
                 &mut scratch.borrow(),
             );
 
@@ -610,7 +619,14 @@ pub fn test_glwe_linear_transformation_sum<BE: crate::test_suite::noise::TestBac
     let mut lts = Vec::new();
     for _ in 0..3 {
         let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_infos);
-        module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data), 0, &mut source_xa);
+        module.vec_znx_fill_uniform_source(
+            1,
+            base2k,
+            k,
+            &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
+            0,
+            &mut source_xa,
+        );
         let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ct_infos);
         module.glwe_encrypt_sk(
             &mut ct,
@@ -634,6 +650,7 @@ pub fn test_glwe_linear_transformation_sum<BE: crate::test_suite::noise::TestBac
             for &baby in index {
                 let mut diagonal: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&pt_infos);
                 module.vec_znx_fill_uniform_source(
+                    1,
                     base2k,
                     base2k,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut diagonal.data),
@@ -824,7 +841,14 @@ pub fn test_glwe_linear_transformation_powers_of_two<BE: crate::test_suite::nois
     }
 
     let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&ct_infos);
-    module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data), 0, &mut source_xa);
+    module.vec_znx_fill_uniform_source(
+        1,
+        base2k,
+        k,
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
+        0,
+        &mut source_xa,
+    );
     let mut ct: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&ct_infos);
     module.glwe_encrypt_sk(
         &mut ct,
@@ -842,6 +866,7 @@ pub fn test_glwe_linear_transformation_powers_of_two<BE: crate::test_suite::nois
         for &baby in index {
             let mut diagonal: GLWE<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_alloc_from_infos(&pt_infos);
             module.vec_znx_fill_uniform_source(
+                1,
                 base2k,
                 base2k,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut diagonal.data),

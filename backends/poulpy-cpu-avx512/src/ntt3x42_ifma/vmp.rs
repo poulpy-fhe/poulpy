@@ -1468,7 +1468,7 @@ mod rotated_tests {
                             None,
                             &mut tmp,
                         );
-                        module.vec_znx_dft_add_assign(&mut product.to_backend_mut(), 0, &body.to_backend_ref(), 0);
+                        module.vec_znx_dft_add_assign(1, &mut product.to_backend_mut(), 0, &body.to_backend_ref(), 0);
                         for p in [1, 5, -3] {
                             let plan = <Module<crate::NTT3x42Ifma> as poulpy_hal::api::VecZnxDftAutomorphismPlan<
                                 crate::NTT3x42Ifma,

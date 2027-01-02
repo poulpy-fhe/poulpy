@@ -103,8 +103,9 @@ where
                 let mut sk_lwe_as_glwe_src_backend =
                     scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_lwe_as_glwe_src.data_mut());
                 let sk_lwe_backend = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_lwe.data());
-                self.vec_znx_zero(&mut sk_lwe_as_glwe_src_backend, 0);
+                self.vec_znx_zero(1, &mut sk_lwe_as_glwe_src_backend, 0);
                 self.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut sk_lwe_as_glwe_src_backend)
                         .window_coeffs(0, sk_lwe.n().into()),
                     0,
@@ -117,7 +118,7 @@ where
                     scalar_znx_as_vec_znx_backend_ref_from_mut::<BE, Standard>(sk_lwe_as_glwe_src.data());
                 let mut sk_lwe_as_glwe_backend =
                     scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_lwe_as_glwe.data_mut());
-                self.vec_znx_automorphism(-1, &mut sk_lwe_as_glwe_backend, 0, &sk_lwe_as_glwe_src_backend, 0);
+                self.vec_znx_automorphism(1, -1, &mut sk_lwe_as_glwe_backend, 0, &sk_lwe_as_glwe_src_backend, 0);
             }
 
             let (mut enc_scratch, _scratch_3) = scratch_2.split_at(self.gglwe_encrypt_sk_tmp_bytes(res));

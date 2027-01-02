@@ -4,9 +4,7 @@ use poulpy_hal::{
         VecZnxBigBytesOf, VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeTmpBytes, VecZnxDftApply, VecZnxDftBytesOf,
         VecZnxIdftApply, VecZnxIdftApplyTmpBytes,
     },
-    layouts::{
-        Backend, Ring, ScratchArena, VecZnxBackendRef, VecZnxBigToBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
-    },
+    layouts::{Backend, Ring, ScratchArena, VecZnxBackendRef, VecZnxBigToBackendRef, VecZnxDftToBackendRef},
 };
 
 pub use crate::api::GLWEDecrypt;
@@ -33,10 +31,11 @@ where
     A: GLWEInfos,
 {
     BE::scratch_aligned(module.glwe_bytes_of_from_infos(infos))
-        + glwe_decrypt_body_tmp_bytes::<M, _>(module, infos).max(module.glwe_normalize_tmp_bytes())
+        + glwe_decrypt_body_tmp_bytes::<M, _>(module, infos, infos.rank().into()).max(module.glwe_normalize_tmp_bytes())
 }
 
-pub(crate) fn glwe_decrypt_body_tmp_bytes<M, A>(module: &M, infos: &A) -> usize
+/// `rank` counts the mask columns, which outnumber the rank of `infos` for a tensor.
+pub(crate) fn glwe_decrypt_body_tmp_bytes<M, A>(module: &M, infos: &A, rank: usize) -> usize
 where
     M: ModuleN + VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes,
     A: GLWEInfos,
@@ -45,8 +44,8 @@ where
     let n: usize = operand_degree(module.n(), &[infos.n()]);
 
     let lvl_0: usize = module.vec_znx_big_bytes_of(n, 1, size);
-    let lvl_1: usize = (module.vec_znx_dft_bytes_of(n, 1, size)
-        + module.vec_znx_big_bytes_of(n, 1, size)
+    let lvl_1: usize = (module.vec_znx_dft_bytes_of(n, rank, size)
+        + module.vec_znx_big_bytes_of(n, rank, size)
         + module.vec_znx_idft_apply_tmp_bytes())
     .max(module.vec_znx_big_normalize_tmp_bytes());
 
@@ -125,7 +124,7 @@ pub(crate) fn glwe_decrypt_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: R
     assert!(res.rank() == sk.rank(), "the ciphertext rank differs from the secret's rank");
     operand_degree(module.n(), &[res.n(), pt.n(), sk.n()]);
     assert!(
-        scratch.available() >= glwe_decrypt_body_tmp_bytes::<M, _>(module, res),
+        scratch.available() >= glwe_decrypt_body_tmp_bytes::<M, _>(module, res, res.rank().into()),
         "scratch.available() < GLWEDecrypt::glwe_decrypt_tmp_bytes"
     );
 
@@ -173,25 +172,20 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
     let n: usize = data.n();
     let (mut c0_big, mut scratch_1) = scratch.borrow().take_vec_znx_big_scratch(n, 1, size);
     if let Some(body) = body {
-        module.vec_znx_big_from_small(&mut c0_big, 0, data, body);
+        module.vec_znx_big_from_small(1, &mut c0_big, 0, data, body);
     }
 
-    for i in 0..rank {
-        let (mut ci_dft, mut scratch_2) = scratch_1.borrow().take_vec_znx_dft_scratch(n, 1, size);
-        module.vec_znx_dft_apply(1, 0, &mut ci_dft, 0, data, mask + i);
-        {
-            let mut ci_dft_backend = ci_dft.to_backend_mut();
-            module.svp_apply_dft_to_dft_assign(&mut ci_dft_backend, 0, &sk.data, i);
-        }
+    {
+        let (mut products, mut scratch_2) = scratch_1.borrow().take_vec_znx_dft_scratch(n, rank, size);
+        module.vec_znx_dft_apply(rank, 1, 0, &mut products, 0, data, mask);
+        module.svp_apply_dft_to_dft_assign(rank, &mut products, 0, &sk.data, 0, 1);
+        let products = products.to_backend_ref();
         // Without a body, the first product starts the sum.
-        if body.is_none() && i == 0 {
-            module.vec_znx_idft_apply(&mut c0_big, 0, &ci_dft.to_backend_ref(), 0, &mut scratch_2);
-            continue;
-        }
-        let (mut ci_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(n, 1, size);
-        module.vec_znx_idft_apply(&mut ci_big, 0, &ci_dft.to_backend_ref(), 0, &mut scratch_3);
-        let ci_big_ref = ci_big.to_backend_ref();
-        module.vec_znx_big_add_assign(&mut c0_big, 0, &ci_big_ref, 0);
+        let first = usize::from(body.is_none()).min(rank);
+        module.vec_znx_idft_apply(first, &mut c0_big, 0, &products, 0, &mut scratch_2.borrow());
+        let (mut products_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(n, rank - first, size);
+        module.vec_znx_idft_apply(rank - first, &mut products_big, 0, &products, first, &mut scratch_3);
+        module.vec_znx_big_sum_columns_add_assign(rank - first, &mut c0_big, 0, &products_big.to_backend_ref(), 0);
     }
 
     let c0_big_ref = c0_big.to_backend_ref();
@@ -199,6 +193,7 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
     let pt_k = pt.k().as_usize();
     let _ = scratch_1.apply_mut(|scratch| {
         module.vec_znx_big_normalize(
+            1,
             &mut pt.data,
             pt_base2k.into(),
             pt_k,
@@ -207,7 +202,7 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
             &c0_big_ref,
             base2k.into(),
             0,
-            None,
+            &mut [],
             scratch,
         )
     });
@@ -218,7 +213,7 @@ where
     M: ModuleN + VecZnxDftBytesOf + VecZnxBigBytesOf + VecZnxBigNormalizeTmpBytes + VecZnxIdftApplyTmpBytes,
     A: GLWEInfos,
 {
-    glwe_decrypt_body_tmp_bytes::<M, _>(module, infos)
+    glwe_decrypt_body_tmp_bytes::<M, _>(module, infos, infos.rank().into())
 }
 
 /// Writes into `res` the inner product of the canonical `mask` with `sk`.

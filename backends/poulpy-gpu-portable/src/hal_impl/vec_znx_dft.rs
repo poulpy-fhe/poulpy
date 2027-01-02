@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use poulpy_cpu_portable::kernels::ntt4x30::primes::Primes30;
 use poulpy_hal::{
     api::ScratchArenaTakeVecZnxBig,
@@ -6,22 +8,31 @@ use poulpy_hal::{
         VecZnxBigBackendMut, VecZnxDftBackendMut, VecZnxDftBackendRef, assert_dense, check_degree,
         vec_znx_big_backend_ref_from_mut,
     },
-    oep::{HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, check_idft_normalize},
+    oep::{
+        HalVecZnxBigImpl, HalVecZnxDftImpl, HalVecZnxImpl, addend_of, check_addend_columns, check_columns, check_columns_ordered,
+        check_idft_normalize, check_idft_normalize_pairs, check_idft_normalize_witnesses,
+        vec_znx_dft_apply_columns_ordered_derived, vec_znx_idft_normalize_each, vec_znx_idft_normalize_pairs_derived,
+    },
 };
 
 use super::operand::{
-    TakenColumns, all_dft_blocks, big_column_mut, column_mut, column_ref, columns_mut, dft_column_mut, dft_column_ref,
-    empty_dft_like,
+    TakenColumns, all_dft_blocks, big_column_mut, big_column_range, column_mut, column_range, column_ref, columns_mut,
+    dft_column_mut, dft_column_range, empty_dft_like,
 };
+#[cfg(feature = "enable-core")]
+use crate::znx::{Grid, normalize_residues_grid};
 use crate::{
     NTT4x30Gpu,
     module::handle,
     ntt4x30::{
-        AutomorphismPlan, DftColumn, DftTerm, Substitution, automorphism, combine, forward, inverse, inverse_tail, to_big,
-        to_big_clearing,
+        AutomorphismPlan, DftColumn, DftTerm, Substitution, automorphism, combine, forward, inverse, inverse_tail,
+        subtract_columns, subtract_pairs, to_big, to_big_clearing,
     },
     runtime::GpuRuntime,
-    znx::{Addend, Column, KERNEL_RADIX, Term, lincomb, normalize, normalize_residues, normalize_residues_columns},
+    znx::{
+        Addend, Column, Columns, KERNEL_RADIX, TENSOR_COLUMNS, Term, lincomb, normalize, normalize_residues,
+        normalize_residues_columns, normalize_tensor,
+    },
 };
 
 impl<RT: GpuRuntime> MaxBase2k for NTT4x30Gpu<RT> {
@@ -47,6 +58,31 @@ fn selected_limbs(res_size: usize, a_size: usize, step: usize, offset: usize) ->
     } else {
         res_size.min((a_size - offset).div_ceil(step))
     }
+}
+
+/// `res = dft(a)` on the limbs of `a` that `step` and `offset` select, zero past them.
+fn forward_selected<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    step: usize,
+    offset: usize,
+    res: &DftColumn,
+    a: Option<Columns>,
+) {
+    let limbs = a.as_ref().map_or(0, |a| selected_limbs(res.size, a.first.size, step, offset));
+    if let Some(a) = a.filter(|_| limbs != 0) {
+        let narrow = |words: usize| u32::try_from(words).expect("source beyond the 32-bit word range");
+        let selected = Columns {
+            first: Column {
+                base: narrow(a.first.base as usize + offset * a.first.stride as usize),
+                stride: narrow(step * a.first.stride as usize),
+                size: limbs,
+                ..a.first
+            },
+            ..a
+        };
+        forward::<RT>(handle(module).tables::<R>(), res, &selected, limbs);
+    }
+    zero_from::<RT>(res, limbs);
 }
 
 /// Zeroes the limbs of `res` from `first` on.
@@ -130,6 +166,70 @@ pub(crate) fn idft_normalize_after_tail<RT: GpuRuntime, R: Ring>(
     }
 }
 
+/// [`idft_normalize_after_tail`] of the columns `cols`, each into the column of `res` of its rank with its witness, if any:
+/// in one launch at the kernel radices, where the witnesses are evenly spaced.
+#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn idft_normalize_columns_after_tail<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cols: Range<usize>,
+    res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    a_base2k: usize,
+    addend: Option<(&VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, Range<usize>)>,
+    witnesses: &mut [RoundingWitness<'_, NTT4x30Gpu<RT>, R>],
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) {
+    let count = cols.len();
+    check_columns(count, &[(cols.start, 1, res.cols()), (cols.start, 1, a.cols())]);
+    check_addend_columns::<NTT4x30Gpu<RT>, R>(count, &addend);
+    check_idft_normalize_witnesses::<NTT4x30Gpu<RT>, R>(
+        module, count, res, res_base2k, res_k, res_offset, cols.start, a, cols.start, a_base2k, &addend, witnesses, scratch,
+    );
+    let taken = TakenColumns::of_columns(witnesses);
+    let fits = res.size() != 0 && res_base2k <= KERNEL_RADIX && a_base2k <= KERNEL_RADIX;
+    if !fits || witnesses.is_empty() != taken.is_none() {
+        for (rank, col) in cols.enumerate() {
+            idft_normalize_after_tail(
+                module,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                col,
+                a,
+                col,
+                a_base2k,
+                addend_of::<NTT4x30Gpu<RT>, R>(&addend, rank),
+                witnesses.get_mut(rank).map(RoundingWitness::reborrow),
+                scratch,
+            );
+        }
+        return;
+    }
+    let Some(res) = column_range(res, cols.start, count) else {
+        return;
+    };
+    let a = dft_column_range(a, cols.start, count).expect("the inverse transform holds storage");
+    let addend = addend.and_then(|(addend, range)| column_range(addend, range.start, range.len()));
+    normalize_residues_columns::<RT>(
+        handle(module).tables::<R>(),
+        &res,
+        res_base2k,
+        res_k,
+        res_offset,
+        &a,
+        4 * a.n as u32,
+        addend.map(Addend::Every).as_ref(),
+        a_base2k,
+        None,
+        taken.as_ref().map(TakenColumns::taken),
+    );
+}
+
 /// The same column of several vectors `step` words apart, as the limbs of one: `None` for one vector or fewer, for
 /// vectors of different shapes, and for vectors that do not follow each other limb after limb.
 #[cfg(feature = "enable-core")]
@@ -157,7 +257,7 @@ fn chained<RT: GpuRuntime, R: Ring>(vectors: &[VecZnxDftBackendMut<'_, NTT4x30Gp
 /// Column `c` of every `res[i]` = the transform of the normalization of `idft(a[i][c + 1])` at radix `base2k`, its own,
 /// on the limbs of `res[i]`, in the launches of one source whatever their number. Returns false, nothing launched, for
 /// operands that do not follow each other in one allocation, narrower sources and a radix past [`KERNEL_RADIX`]. Takes
-/// from `scratch` the normalized limbs of a column of every source.
+/// from `scratch` the normalized limbs of every source.
 #[cfg(feature = "enable-core")]
 pub(crate) fn idft_normalize_dft_chained<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
@@ -166,53 +266,51 @@ pub(crate) fn idft_normalize_dft_chained<RT: GpuRuntime, R: Ring>(
     base2k: usize,
     scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
 ) -> bool {
-    let columns: Option<Vec<(DftColumn, DftColumn)>> = (0..res.first().map_or(0, |res| res.cols()))
-        .map(|col| Some((chained(res, col)?, chained(a, col + 1)?)))
-        .collect();
-    let Some(columns) = columns.filter(|columns| !columns.is_empty()) else {
+    let Some((first, source)) = chained(res, 0).zip(chained(a, 1)) else {
         return false;
     };
-    let (count, n, digits, limbs) = (res.len(), res[0].n(), res[0].size(), a[0].size());
-    if digits > limbs || !(1..=KERNEL_RADIX).contains(&base2k) {
+    let (count, n, cols, digits, limbs) = (res.len(), res[0].n(), res[0].cols(), res[0].size(), a[0].size());
+    if digits > limbs || a[0].cols() != cols + 1 || !(1..=KERNEL_RADIX).contains(&base2k) {
         return false;
     }
     check_degree::<NTT4x30Gpu<RT>>(module.n(), n);
     let tables = handle(module).tables::<R>();
     let (normalized, _) =
-        poulpy_hal::api::ScratchArenaTakeVecZnx::take_vec_znx_scratch::<R>(scratch.borrow(), n, 1, count * digits);
-    let normalized = column_mut(&normalized, 0).expect("the normalized limbs hold storage");
-    for (res, a) in &columns {
-        inverse::<RT>(tables, a, a, a.size);
-        let limbs_of_each = crate::znx::Columns {
-            first: Column {
-                binding: normalized.binding.clone(),
-                size: digits,
-                ..normalized
-            },
-            count,
-            step: digits as u32 * normalized.stride,
-        };
-        let step = limbs as u32 * a.stride;
-        let first = a.limbs(0, 1, limbs);
-        normalize_residues_columns::<RT>(
-            tables,
-            &limbs_of_each,
-            base2k,
-            digits * base2k,
-            0,
-            &first,
-            step,
-            None,
-            base2k,
-            None,
-        );
-        forward::<RT>(tables, res, &normalized, res.size);
-    }
+        poulpy_hal::api::ScratchArenaTakeVecZnx::take_vec_znx_scratch::<R>(scratch.borrow(), n, cols, count * digits);
+    let normalized = columns_mut(&normalized).expect("the normalized limbs hold storage");
+    let (res, a) = (DftColumn { cols, ..first }, DftColumn { cols, ..source });
+    inverse::<RT>(tables, &a, &a, a.size);
+    // The columns of a source, then the sources.
+    let digits_of_each = Grid {
+        first: Column {
+            binding: normalized.first.binding.clone(),
+            size: digits,
+            ..normalized.first
+        },
+        counts: [cols, count, 1],
+        steps: [normalized.step, digits as u32 * normalized.first.stride, 0],
+    };
+    normalize_residues_grid::<RT>(
+        tables,
+        &digits_of_each,
+        base2k,
+        digits * base2k,
+        0,
+        &DftColumn {
+            binding: a.binding.clone(),
+            size: limbs,
+            ..a
+        },
+        [4 * n as u32, limbs as u32 * a.stride],
+        None,
+        base2k,
+    );
+    forward::<RT>(tables, &res, &normalized, res.size);
     true
 }
 
 /// The inverse transform of every column of `a`, in place, in the launches of one column.
-#[cfg(feature = "enable-core")]
+#[cfg(feature = "enable-bin-fhe")]
 pub(crate) fn idft_columns<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
@@ -258,6 +356,7 @@ pub(crate) fn idft_normalize_columns_after_inverse<RT: GpuRuntime, R: Ring>(
         addend.as_ref(),
         a_base2k,
         automorphism,
+        None,
     );
 }
 
@@ -318,6 +417,7 @@ fn idft_normalize_witnessed<RT: GpuRuntime, R: Ring>(
             inverse_into(&sum, col);
             NTT4x30Gpu::<RT>::vec_znx_big_normalize(
                 module,
+                1,
                 res,
                 res_base2k,
                 res_k,
@@ -326,7 +426,7 @@ fn idft_normalize_witnessed<RT: GpuRuntime, R: Ring>(
                 &vec_znx_big_backend_ref_from_mut(&sum),
                 a_base2k,
                 col,
-                None,
+                &mut [],
                 scratch,
             );
         }
@@ -335,6 +435,7 @@ fn idft_normalize_witnessed<RT: GpuRuntime, R: Ring>(
             inverse_into(&big, 0);
             NTT4x30Gpu::<RT>::vec_znx_big_normalize(
                 module,
+                1,
                 res,
                 res_base2k,
                 res_k,
@@ -343,7 +444,7 @@ fn idft_normalize_witnessed<RT: GpuRuntime, R: Ring>(
                 &vec_znx_big_backend_ref_from_mut(&big),
                 a_base2k,
                 0,
-                Some(RoundingWitness::Carry(carry)),
+                &mut [RoundingWitness::Carry(carry)],
                 &mut rest,
             );
         }
@@ -391,27 +492,98 @@ fn normalize_inverse<RT: GpuRuntime, R: Ring>(
     });
 }
 
-/// `res = idft(a)`, zero past the limbs of `a`, which is left unchanged: the
+/// `res = idft(a)` in every column, zero past the limbs of `a`, which is left unchanged: the
 /// transform lands in the module's temporary.
-fn inverse_into_big<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, res: &Column, a: &DftColumn) {
+fn inverse_into_big<RT: GpuRuntime, R: Ring>(module: &Module<NTT4x30Gpu<RT>>, res: &Columns, a: &DftColumn) {
     let handle = handle(module);
     let block = 4 * a.n;
-    handle.with_temp(a.size * block * size_of::<u32>(), |temp| {
+    handle.with_temp(a.cols * a.size * block * size_of::<u32>(), |temp| {
         let tmp = DftColumn {
             binding: temp.view().binding().expect("temporary holds storage"),
             base: 0,
-            stride: block as u32,
+            stride: (a.cols * block) as u32,
             n: a.n,
             size: a.size,
+            cols: a.cols,
         };
         inverse::<RT>(handle.tables::<R>(), &tmp, a, a.size);
         to_big_clearing::<RT>(handle.tables::<R>(), res, &tmp);
     });
 }
 
+/// [`HalVecZnxDftImpl::vec_znx_idft_normalize`] of one column, at every radix and with any witness.
+#[allow(clippy::too_many_arguments)]
+fn idft_normalize_column<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    res_base2k: usize,
+    res_k: usize,
+    res_offset: i64,
+    res_col: usize,
+    a: &mut VecZnxDftBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    a_col: usize,
+    a_base2k: usize,
+    addend: Option<(&VecZnxBackendRef<'_, NTT4x30Gpu<RT>, R>, usize)>,
+    witness: Option<RoundingWitness<'_, NTT4x30Gpu<RT>, R>>,
+    scratch: &mut ScratchArena<'_, NTT4x30Gpu<RT>>,
+) {
+    check_idft_normalize::<NTT4x30Gpu<RT>, R>(
+        module,
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_col,
+        a,
+        a_col,
+        a_base2k,
+        addend,
+        witness.as_ref(),
+        <NTT4x30Gpu<RT> as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_tmp_bytes,
+        <NTT4x30Gpu<RT> as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_carry_tmp_bytes,
+        scratch,
+    );
+    // The addend is truncated to the input length, so an empty inverse
+    // has neither a sum to store nor a contribution from the addend.
+    if a.size() == 0 {
+        NTT4x30Gpu::<RT>::vec_znx_zero(module, 1, res, res_col);
+        if let Some(RoundingWitness::Carry(mut carry)) = witness {
+            NTT4x30Gpu::<RT>::vec_znx_zero(module, 1, &mut carry.quotient.0, carry.quotient.1);
+            if let Some((mut remainder, col)) = carry.remainder {
+                NTT4x30Gpu::<RT>::vec_znx_zero(module, 1, &mut remainder, col);
+            }
+        }
+        return;
+    }
+    let a = dft_column_mut(a, a_col).expect("vec_znx_idft_normalize: a holds no storage");
+    let tables = handle(module).tables::<R>();
+    let addend = addend.and_then(|(addend, col)| column_ref(addend, col));
+    let Some(witness) = witness else {
+        let Some(res) = column_mut(res, res_col) else { return };
+        inverse::<RT>(tables, &a, &a, a.size);
+        normalize_inverse::<RT, R>(module, &res, res_base2k, res_k, res_offset, &a, addend.as_ref(), a_base2k);
+        return;
+    };
+    idft_normalize_witnessed::<RT, R>(
+        module,
+        res,
+        res_base2k,
+        res_k,
+        res_offset,
+        res_col,
+        &a,
+        addend.as_ref(),
+        a_base2k,
+        witness,
+        false,
+        scratch,
+    );
+}
+
 unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
     fn vec_znx_dft_apply(
         module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
@@ -419,25 +591,57 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         assert_dense(a, "vec_znx_dft_apply");
         assert!(step >= 1, "vec_znx_dft_apply: step must be >= 1");
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "vec_znx_dft_apply: a.n() != res.n()");
         // Every operand is looked up, and checked, before an empty one returns.
-        let a = column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let limbs = a.as_ref().map_or(0, |a| selected_limbs(res.size, a.size, step, offset));
-        if let Some(a) = a.filter(|_| limbs != 0) {
-            let narrow = |words: usize| u32::try_from(words).expect("source beyond the 32-bit word range");
-            let selected = Column {
-                base: narrow(a.base as usize + offset * a.stride as usize),
-                stride: narrow(step * a.stride as usize),
-                size: limbs,
-                ..a
-            };
-            forward::<RT>(handle(module).tables::<R>(), &res, &selected, limbs);
+        let a = column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        forward_selected::<RT, R>(module, step, offset, &res, a);
+    }
+
+    fn vec_znx_dft_apply_columns_ordered(
+        module: &Module<Self>,
+        step: usize,
+        offset: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxBackendRef<'_, Self, R>,
+        a_col: usize,
+        order: &[usize],
+    ) {
+        check_columns_ordered((res_col, res.cols()), (a_col, a.cols()), order);
+        // The launch steps from a column of the source to the next, forwards or backwards.
+        let step_to = |next: usize, from: usize| (next as u32).wrapping_sub(from as u32);
+        let gap = order.get(1).map_or(0, |&next| step_to(next, order[0]));
+        if order.windows(2).any(|pair| step_to(pair[1], pair[0]) != gap) {
+            return vec_znx_dft_apply_columns_ordered_derived::<Self, R>(module, step, offset, res, res_col, a, a_col, order);
         }
-        zero_from::<RT>(&res, limbs);
+        let Some(&first) = order.first() else { return };
+        assert_dense(a, "vec_znx_dft_apply");
+        assert!(step >= 1, "vec_znx_dft_apply: step must be >= 1");
+        check_degree::<Self>(module.n(), res.n());
+        assert!(a.n() == res.n(), "vec_znx_dft_apply: a.n() != res.n()");
+        let read = order.iter().max().map_or(0, |&last| last + 1);
+        let a = column_range(a, a_col, read).map(|a| Columns {
+            first: Column {
+                base: a.first.base + first as u32 * a.step,
+                ..a.first
+            },
+            count: order.len(),
+            step: gap.wrapping_mul(a.step),
+        });
+        let Some(res) = dft_column_range(res, res_col, order.len()) else {
+            return;
+        };
+        forward_selected::<RT, R>(module, step, offset, &res, a);
     }
 
     fn vec_znx_idft_apply_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -446,21 +650,28 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
 
     fn vec_znx_idft_apply(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         assert_dense(res, "vec_znx_idft_apply");
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "vec_znx_idft_apply: a.n() != res.n()");
         // Looked up first: an empty result returns before it would be, and its column must be refused anyway.
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = big_column_mut(res, res_col) else { return };
-        let limbs = res.size.min(a.size());
-        let Some(a) = a_column.filter(|_| limbs != 0) else {
-            lincomb::<RT>(&res, res.size, Term::zero(&res), Term::zero(&res));
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = big_column_range(res, res_col, cols) else {
+            return;
+        };
+        let limbs = res.first.size.min(a.size());
+        let Some(a) = a_columns.filter(|_| limbs != 0) else {
+            lincomb::<RT>(&res, res.first.size, Term::zero(&res), Term::zero(&res));
             return;
         };
         inverse_into_big::<RT, R>(module, &res, &a.limbs(0, 1, limbs));
@@ -472,6 +683,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
 
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, R>,
         res_base2k: usize,
         res_k: usize,
@@ -480,10 +692,44 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         a: &mut VecZnxDftBackendMut<'_, Self, R>,
         a_col: usize,
         a_base2k: usize,
-        addend: Option<(&VecZnxBackendRef<'_, Self, R>, usize)>,
-        witness: Option<RoundingWitness<'_, Self, R>>,
+        addend: Option<(&VecZnxBackendRef<'_, Self, R>, Range<usize>)>,
+        witnesses: &mut [RoundingWitness<'_, Self, R>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        check_addend_columns::<Self, R>(cols, &addend);
+        check_idft_normalize_witnesses::<Self, R>(
+            module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, &addend, witnesses, scratch,
+        );
+        if cols == 0 {
+            return;
+        }
+        // One launch takes the radices of a kernel, and witnesses that are evenly spaced.
+        let served = a.size() != 0 && res.size() != 0 && res_base2k <= KERNEL_RADIX && a_base2k <= KERNEL_RADIX;
+        let taken = TakenColumns::of_columns(witnesses);
+        if !served || witnesses.is_empty() != taken.is_none() {
+            return vec_znx_idft_normalize_each(
+                module,
+                cols,
+                res,
+                res_base2k,
+                res_k,
+                res_offset,
+                res_col,
+                a,
+                a_col,
+                a_base2k,
+                addend,
+                witnesses,
+                scratch,
+                |res, res_col, a, a_col, addend, witness, scratch| {
+                    idft_normalize_column(
+                        module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
+                    )
+                },
+            );
+        }
+        let addend = addend.filter(|(_, range)| !range.is_empty());
         check_idft_normalize::<Self, R>(
             module,
             res,
@@ -494,51 +740,147 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
             a,
             a_col,
             a_base2k,
-            addend,
-            witness.as_ref(),
+            addend.as_ref().map(|(addend, range)| (*addend, range.start)),
+            None,
             <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_tmp_bytes,
             <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_carry_tmp_bytes,
             scratch,
         );
-        // The addend is truncated to the input length, so an empty inverse
-        // has neither a sum to store nor a contribution from the addend.
-        if a.size() == 0 {
-            Self::vec_znx_zero(module, res, res_col);
-            if let Some(RoundingWitness::Carry(mut carry)) = witness {
-                Self::vec_znx_zero(module, &mut carry.quotient.0, carry.quotient.1);
-                if let Some((mut remainder, col)) = carry.remainder {
-                    Self::vec_znx_zero(module, &mut remainder, col);
-                }
-            }
-            return;
-        }
-        let a = dft_column_mut(a, a_col).expect("vec_znx_idft_normalize: a holds no storage");
+        let a = dft_column_range(a, a_col, cols).expect("vec_znx_idft_normalize: a holds no storage");
+        let res = column_range(res, res_col, cols).expect("the result has limbs");
+        let addend = addend.and_then(|(addend, range)| column_range(addend, range.start, range.len()));
         let tables = handle(module).tables::<R>();
-        let addend = addend.and_then(|(addend, col)| column_ref(addend, col));
-        let Some(witness) = witness else {
-            let Some(res) = column_mut(res, res_col) else { return };
-            inverse::<RT>(tables, &a, &a, a.size);
-            normalize_inverse::<RT, R>(module, &res, res_base2k, res_k, res_offset, &a, addend.as_ref(), a_base2k);
-            return;
-        };
-        idft_normalize_witnessed::<RT, R>(
-            module,
-            res,
+        inverse::<RT>(tables, &a, &a, a.size);
+        normalize_residues_columns::<RT>(
+            tables,
+            &res,
             res_base2k,
             res_k,
             res_offset,
-            res_col,
             &a,
-            addend.as_ref(),
+            4 * a.n as u32,
+            addend.map(Addend::Every).as_ref(),
             a_base2k,
-            witness,
-            false,
+            None,
+            taken.as_ref().map(TakenColumns::taken),
+        );
+    }
+
+    // The transforms take the launches of one column where `cross` follows `diag` in its buffer.
+    fn vec_znx_idft_normalize_pairs(
+        module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxBackendMut<'_, Self, R>,
+        res_base2k: usize,
+        res_k: usize,
+        res_offset: i64,
+        res_col: usize,
+        diag: &mut VecZnxDftBackendMut<'_, Self, R>,
+        diag_col: usize,
+        cross: &mut VecZnxDftBackendMut<'_, Self, R>,
+        cross_col: usize,
+        a_base2k: usize,
+        witnesses: &mut [RoundingWitness<'_, Self, R>],
+        scratch: &mut ScratchArena<'_, Self>,
+    ) {
+        check_idft_normalize_pairs::<Self, R>(
+            module, cols, res, res_base2k, res_k, res_offset, res_col, diag, diag_col, cross, cross_col, a_base2k, witnesses,
             scratch,
         );
+        let count = cols * (cols + 1) / 2;
+        let taken = TakenColumns::of_columns(witnesses);
+        // One launch reads one buffer, at the radices of the kernel, and fills limbs.
+        let served = (2..=TENSOR_COLUMNS).contains(&count)
+            && res_base2k <= KERNEL_RADIX
+            && a_base2k <= KERNEL_RADIX
+            && witnesses.is_empty() == taken.is_none();
+        let operands = || {
+            let columns = column_range(res, res_col, count)?;
+            let first = dft_column_range(diag, diag_col, cols)?;
+            let other = dft_column_range(cross, cross_col, count - cols)?;
+            (first.binding.id == other.binding.id).then_some((columns, first, other))
+        };
+        let Some((columns, first, other)) = served.then(operands).flatten() else {
+            return vec_znx_idft_normalize_pairs_derived::<Self, R>(
+                module, cols, res, res_base2k, res_k, res_offset, res_col, diag, diag_col, cross, cross_col, a_base2k, witnesses,
+                scratch,
+            );
+        };
+        let tables = handle(module).tables::<R>();
+        let whole = cols == diag.cols() && count - cols == cross.cols();
+        let (blocks, others) = (all_dft_blocks(&first, first.size), all_dft_blocks(&other, other.size));
+        if whole && others.base as usize == blocks.base as usize + blocks.size * blocks.stride as usize {
+            let all = DftColumn {
+                binding: blocks.binding.clone(),
+                size: blocks.size + others.size,
+                ..blocks
+            };
+            inverse::<RT>(tables, &all, &all, all.size);
+        } else {
+            for columns in [&first, &other] {
+                inverse::<RT>(tables, columns, columns, columns.size);
+            }
+        }
+        normalize_tensor::<RT>(
+            tables,
+            &columns,
+            res_base2k,
+            res_k,
+            res_offset,
+            &first,
+            &other,
+            a_base2k,
+            taken.as_ref().map(TakenColumns::taken),
+        );
+    }
+
+    fn vec_znx_dft_sum_columns_sub_assign(
+        module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        check_columns(cols, &[(res_col, 0, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
+        check_degree::<Self>(module.n(), res.n());
+        assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_mut(res, res_col) else { return };
+        let Some(a) = a_columns else { return };
+        subtract_columns::<RT>(&res, &a);
+    }
+
+    fn vec_znx_dft_sub_pairs_assign(
+        module: &Module<Self>,
+        cols: usize,
+        res: &mut VecZnxDftBackendMut<'_, Self, R>,
+        res_col: usize,
+        a: &VecZnxDftBackendRef<'_, Self, R>,
+        a_col: usize,
+    ) {
+        let pairs = cols * cols.saturating_sub(1) / 2;
+        check_columns(pairs, &[(res_col, 1, res.cols())]);
+        check_columns(cols, &[(a_col, 1, a.cols())]);
+        if pairs == 0 {
+            return;
+        }
+        check_degree::<Self>(module.n(), res.n());
+        assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, pairs) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
+        subtract_pairs::<RT>(&res, &a);
     }
 
     fn vec_znx_dft_add(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
@@ -546,36 +888,50 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         b: &VecZnxDftBackendRef<'_, Self, R>,
         b_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(
             a.n() == res.n() && b.n() == res.n(),
             "DFT-domain operands of different degrees"
         );
-        let a_column = dft_column_ref(a, a_col);
-        let b_column = dft_column_ref(b, b_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
-        let b = b_column.unwrap_or_else(|| empty_dft_like(&res));
+        let a_columns = dft_column_range(a, a_col, cols);
+        let b_columns = dft_column_range(b, b_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = a_columns.unwrap_or_else(|| empty_dft_like(&res));
+        let b = b_columns.unwrap_or_else(|| empty_dft_like(&res));
         combine::<RT>(&res, res.size, DftTerm::plus(&a), DftTerm::plus(&b));
     }
 
     fn vec_znx_dft_add_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let Some(a) = a_column else { return };
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
         combine::<RT>(&res, res.size.min(a.size), DftTerm::plus(&res), DftTerm::plus(&a));
     }
 
     fn vec_znx_dft_sub(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
@@ -583,51 +939,72 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         b: &VecZnxDftBackendRef<'_, Self, R>,
         b_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(
             a.n() == res.n() && b.n() == res.n(),
             "DFT-domain operands of different degrees"
         );
-        let a_column = dft_column_ref(a, a_col);
-        let b_column = dft_column_ref(b, b_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
-        let b = b_column.unwrap_or_else(|| empty_dft_like(&res));
+        let a_columns = dft_column_range(a, a_col, cols);
+        let b_columns = dft_column_range(b, b_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = a_columns.unwrap_or_else(|| empty_dft_like(&res));
+        let b = b_columns.unwrap_or_else(|| empty_dft_like(&res));
         combine::<RT>(&res, res.size, DftTerm::plus(&a), DftTerm::minus(&b));
     }
 
     fn vec_znx_dft_sub_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let Some(a) = a_column else { return };
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
         combine::<RT>(&res, res.size.min(a.size), DftTerm::plus(&res), DftTerm::minus(&a));
     }
 
     fn vec_znx_dft_sub_negate_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "DFT-domain operands of different degrees");
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = a_columns.unwrap_or_else(|| empty_dft_like(&res));
         combine::<RT>(&res, res.size, DftTerm::plus(&a), DftTerm::minus(&res));
     }
 
     fn vec_znx_dft_copy(
         _module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
@@ -635,18 +1012,30 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         assert!(res.n() == a.n(), "vec_znx_dft_copy: res.n() != a.n()");
         assert!(step >= 1, "vec_znx_dft_copy: step must be >= 1");
         // Every operand is looked up, and checked, before an empty one returns.
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = a_columns.unwrap_or_else(|| empty_dft_like(&res));
         let selected = a.limbs(offset, step, selected_limbs(res.size, a.size, step, offset));
         combine::<RT>(&res, res.size, DftTerm::plus(&selected), DftTerm::zero(&selected));
     }
 
-    fn vec_znx_dft_zero(_module: &Module<Self>, res: &mut VecZnxDftBackendMut<'_, Self, R>, res_col: usize) {
-        let Some(res) = dft_column_mut(res, res_col) else { return };
+    fn vec_znx_dft_zero(_module: &Module<Self>, cols: usize, res: &mut VecZnxDftBackendMut<'_, Self, R>, res_col: usize) {
+        check_columns(cols, &[(res_col, 1, res.cols())]);
+        if cols == 0 {
+            return;
+        }
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
         zero_from::<RT>(&res, 0);
     }
 
@@ -659,18 +1048,25 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
 
     fn vec_znx_dft_automorphism_with_plan(
         module: &Module<Self>,
+        cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, R>,
         a_col: usize,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "vec_znx_dft_automorphism: a.n() != res.n()");
         // Every operand is looked up, and checked, before an empty one returns.
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let a = a_column.unwrap_or_else(|| empty_dft_like(&res));
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let a = a_columns.unwrap_or_else(|| empty_dft_like(&res));
         automorphism::<RT>(plan.substitution(), &res, &a, false);
     }
 
@@ -680,6 +1076,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
 
     fn vec_znx_dft_automorphism_add_with_plan(
         module: &Module<Self>,
+        cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
         res_col: usize,
@@ -687,12 +1084,18 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVecZnxDftImpl<R> for NTT4x30Gpu<RT> {
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
+        check_columns(cols, &[(res_col, 1, res.cols()), (a_col, 1, a.cols())]);
+        if cols == 0 {
+            return;
+        }
         check_degree::<Self>(module.n(), res.n());
         assert!(a.n() == res.n(), "vec_znx_dft_automorphism_add: a.n() != res.n()");
         // Every operand is looked up, and checked, before an empty one returns.
-        let a_column = dft_column_ref(a, a_col);
-        let Some(res) = dft_column_mut(res, res_col) else { return };
-        let Some(a) = a_column else { return };
+        let a_columns = dft_column_range(a, a_col, cols);
+        let Some(res) = dft_column_range(res, res_col, cols) else {
+            return;
+        };
+        let Some(a) = a_columns else { return };
         automorphism::<RT>(plan.substitution(), &res, &a, true);
     }
 }

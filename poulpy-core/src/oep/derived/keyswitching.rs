@@ -246,6 +246,8 @@ mod ggsw {
 pub(crate) use ggsw::*;
 
 mod gglwe_product {
+    use std::ops::Range;
+
     use poulpy_hal::{
         api::{
             ScratchArenaTakeVecZnx, VecZnxAutomorphism, VecZnxDftAddAssign, VecZnxDftApply, VecZnxDftAutomorphism,
@@ -268,8 +270,8 @@ mod gglwe_product {
     };
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] with a witness, from its reference: the
-    /// product into `res_dft`, the addends there, then `vec_znx_idft_normalize` column by column, each call run
-    /// through `witness` with what it takes of that rounding.
+    /// product into `res_dft`, the addends there, then `vec_znx_idft_normalize` on each range of columns `witness`
+    /// asks for, with what it takes of their roundings.
     #[doc(hidden)]
     #[allow(clippy::too_many_arguments)]
     pub fn gglwe_product_idft_normalize_witnessed_derived<BE, M, Rg: Ring>(
@@ -309,32 +311,40 @@ mod gglwe_product {
         module.gglwe_product_dft_reference(res_dft, a, key, term_count, &mut scratch.borrow());
         for (col, addend) in addends.iter().enumerate() {
             if let Some((addend, addend_col)) = addend {
-                module.vec_znx_dft_add_assign(res_dft, col, addend, *addend_col);
+                module.vec_znx_dft_add_assign(1, res_dft, col, addend, *addend_col);
             }
         }
-        for col in 0..res_dft.cols() {
-            witness.round(res, col, &mut |res, taken, arena| {
-                let run = |scratch: &mut ScratchArena<'_, BE>| {
-                    module.vec_znx_idft_normalize(
-                        res,
-                        res_base2k,
-                        res_k,
-                        res_offset,
-                        col,
-                        res_dft,
-                        col,
-                        a_base2k,
-                        if col == 0 { body } else { None },
-                        taken,
-                        scratch,
-                    )
-                };
-                match arena {
-                    Some(mut arena) => run(&mut arena),
-                    None => run(&mut scratch.borrow()),
-                }
-            });
-        }
+        witness.round(res, res_dft.cols(), &mut |res, cols, taken, arena| {
+            let mut run = |scratch: &mut ScratchArena<'_, BE>| {
+                module.vec_znx_idft_normalize(
+                    cols.len(),
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    cols.start,
+                    res_dft,
+                    cols.start,
+                    a_base2k,
+                    body_of::<BE, Rg>(body, &cols),
+                    taken,
+                    scratch,
+                )
+            };
+            match arena {
+                Some(mut arena) => run(&mut arena),
+                None => run(&mut scratch.borrow()),
+            }
+        });
+    }
+
+    /// The body of a product step, which joins its column 0, as the addend of the columns `cols`.
+    #[doc(hidden)]
+    pub fn body_of<'a, 'b, BE: Backend, Rg: Ring>(
+        body: Option<(&'a VecZnxBackendRef<'b, BE, Rg>, usize)>,
+        cols: &Range<usize>,
+    ) -> Option<(&'a VecZnxBackendRef<'b, BE, Rg>, Range<usize>)> {
+        body.filter(|_| cols.contains(&0)).map(|(body, col)| (body, col..col + 1))
     }
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_gadget_operands_from_dft`] one source at a time.
@@ -436,9 +446,7 @@ mod gglwe_product {
             &mut rest,
         );
         let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(&normalized);
-        for col in 0..normalized.cols() {
-            module.vec_znx_automorphism(p, res, col, &normalized, col);
-        }
+        module.vec_znx_automorphism(normalized.cols(), p, res, 0, &normalized, 0);
     }
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] on the items in order,

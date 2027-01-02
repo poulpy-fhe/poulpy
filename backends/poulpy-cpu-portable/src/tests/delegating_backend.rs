@@ -316,6 +316,7 @@ fn sample_glwe() -> GLWE<AlignedBuf, i64, Standard> {
     let mut source = module.source([7u8; 32]);
     for col in 0..layout.rank.as_usize() + 1 {
         module.vec_znx_fill_uniform_source(
+            1,
             40,
             ct.size() * 40,
             &mut vec_znx_backend_mut::<FFT64Portable, Standard>(ct.data_mut()),

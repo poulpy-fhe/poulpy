@@ -82,13 +82,13 @@ where
         let mut a_dft = module.vec_znx_dft_alloc(module.n(), cols_in, a_size);
         for col in 0..cols_in {
             let a = <VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&a);
-            module.vec_znx_dft_apply(1, 0, &mut a_dft.to_backend_mut(), col, &a, col);
+            module.vec_znx_dft_apply(1, 1, 0, &mut a_dft.to_backend_mut(), col, &a, col);
         }
         if sparse && a_size > 1 {
             let mut a_dft = a_dft.to_backend_mut();
             let mut prefix = a_dft.with_limb_range_mut(0, a_size - 1);
             for col in 0..cols_in {
-                module.vec_znx_dft_zero(&mut prefix, col);
+                module.vec_znx_dft_zero(1, &mut prefix, col);
             }
         }
 
@@ -97,7 +97,7 @@ where
             for col in 0..cols_in {
                 let mut view = MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut mat, row, col);
                 for out in 0..cols_out {
-                    module.vec_znx_fill_uniform_source(base2k, key_size * base2k, &mut view, out, &mut source);
+                    module.vec_znx_fill_uniform_source(1, base2k, key_size * base2k, &mut view, out, &mut source);
                 }
             }
         }
@@ -281,6 +281,7 @@ where
     let tmp_bytes = module.vec_znx_idft_normalize_tmp_bytes(acc_size, acc_size);
     for col in 0..cols {
         module.vec_znx_idft_normalize(
+            1,
             &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res.data),
             base2k,
             res_k,
@@ -290,7 +291,7 @@ where
             col,
             base2k,
             None,
-            None,
+            &mut [],
             &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
         );
     }
@@ -881,7 +882,7 @@ where
         let mut a_dft = module.vec_znx_dft_alloc(module.n(), cols_in, input_size);
         for col in 0..cols_in {
             let a = <VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(&a);
-            module.vec_znx_dft_apply(1, 0, &mut a_dft.to_backend_mut(), col, &a, col);
+            module.vec_znx_dft_apply(1, 1, 0, &mut a_dft.to_backend_mut(), col, &a, col);
         }
 
         let mut sampled = module.mat_znx_alloc(module.n(), rows, cols_in, cols_out, size);
@@ -889,7 +890,7 @@ where
             for col in 0..cols_in {
                 let mut view = MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(&mut sampled, row, col);
                 for out in 0..cols_out {
-                    module.vec_znx_fill_uniform_source(base2k, size * base2k, &mut view, out, &mut source);
+                    module.vec_znx_fill_uniform_source(1, base2k, size * base2k, &mut view, out, &mut source);
                 }
             }
         }
@@ -1042,6 +1043,7 @@ where
     for col in 0..v.cols() {
         module.vec_znx_dft_apply(
             1,
+            1,
             0,
             &mut out.to_backend_mut(),
             col,
@@ -1065,6 +1067,7 @@ where
     let mut output = module.vec_znx_alloc(n, res_cols, res_size);
     for col in 0..res_cols {
         module.vec_znx_idft_normalize(
+            1,
             &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut output),
             base2k,
             res_size * base2k,
@@ -1074,7 +1077,7 @@ where
             col,
             base2k,
             None,
-            None,
+            &mut [],
             &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(res_size, res_size)).borrow(),
         );
     }
@@ -1447,6 +1450,7 @@ where
     let tmp_bytes = module.vec_znx_idft_normalize_tmp_bytes(size, size);
     for col in 0..cols {
         module.vec_znx_idft_normalize(
+            1,
             &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res.data),
             base2k,
             res_k,
@@ -1456,7 +1460,7 @@ where
             col,
             base2k,
             None,
-            None,
+            &mut [],
             &mut poisoned_scratch::<BE>(tmp_bytes).arena(),
         );
     }

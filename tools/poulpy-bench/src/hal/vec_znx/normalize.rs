@@ -54,19 +54,18 @@ pub fn runner_vec_znx_normalize_sweep<B: Backend<ZnxWord = i64>, M: Measurement>
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_normalize(
-                &mut res,
-                params.res_base2k,
-                sweep.size * params.res_base2k - params.drop_bits,
-                params.res_offset,
-                i,
-                &a,
-                params.a_base2k,
-                i,
-                &mut scratch.borrow(),
-            );
-        }
+        module.vec_znx_normalize(
+            sweep.cols,
+            &mut res,
+            params.res_base2k,
+            sweep.size * params.res_base2k - params.drop_bits,
+            params.res_offset,
+            0,
+            &a,
+            params.a_base2k,
+            0,
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });
@@ -92,9 +91,7 @@ pub fn runner_vec_znx_normalize_assign<B: Backend<ZnxWord = i64>, M: Measurement
 
     bencher.iter(|| {
         let mut a = vec_znx_backend_mut::<B, Standard>(&mut a);
-        for i in 0..sweep.cols {
-            module.vec_znx_normalize_assign(base2k, sweep.size * base2k, 0, &mut a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_normalize_assign(sweep.cols, base2k, sweep.size * base2k, 0, &mut a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });

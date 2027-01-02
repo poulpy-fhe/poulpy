@@ -1,6 +1,6 @@
 //! Standard benchmark binary: a small, representative cross-section of the
-//! HAL, core and CKKS operations, swept over `log_n` in {13, 14, 15}, on
-//! every runtime enabled by a feature. See
+//! HAL, core and CKKS operations, swept over `log_n` in {13, 14, 15}, and the
+//! GLWE operations that read no key, on every runtime enabled by a feature. See
 //! `poulpy_bench::{hal,core,schemes}::suites::standard` for the shared
 //! implementation. Every timed closure ends with a device synchronization.
 
@@ -11,6 +11,7 @@ macro_rules! standard {
     ($c:expr, $backend:ty) => {{
         poulpy_bench::hal::suites::standard::bench_hal_ckks::<$backend>($c);
         poulpy_bench::core::suites::standard::bench_core_ckks::<$backend>($c);
+        poulpy_bench::core::suites::bench_core_operations::<$backend>($c);
         poulpy_bench::schemes::suites::standard::bench_ckks::<$backend>($c);
         poulpy_bench::schemes::suites::bench_ckks_ship::<$backend>($c);
     }};

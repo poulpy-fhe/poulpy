@@ -28,6 +28,7 @@ where
             {
                 let mut dst = ScalarZnxToBackendMut::<B>::to_backend_mut(&mut monomial);
                 module.vec_znx_rotate(
+                    1,
                     power as i64,
                     &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<B, _>(&mut dst),
                     0,
@@ -38,6 +39,7 @@ where
             }
             let mut res: SvpPPolOwned<B> = module.svp_ppol_alloc(n, 1, PrepareHint::Reuse);
             module.svp_ppol_prepare(
+                1,
                 &mut res.to_backend_mut(),
                 0,
                 &ScalarZnxToBackendRef::<B>::to_backend_ref(&monomial),

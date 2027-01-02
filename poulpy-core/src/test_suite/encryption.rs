@@ -126,6 +126,7 @@ pub fn test_gglwe_gadget_row_plaintext<BE: crate::test_suite::noise::TestBackend
                 let limb: usize = position.div_ceil(b) - 1;
                 let mut placed = vec_znx_alloc_zeroed::<BE, Rg>(n, 1, limb + 1);
                 module.vec_znx_add_scalar_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut placed),
                     0,
                     limb,
@@ -135,6 +136,7 @@ pub fn test_gglwe_gadget_row_plaintext<BE: crate::test_suite::noise::TestBackend
                 let mut want = vec_znx_alloc_zeroed::<BE, Rg>(n, 2, size);
                 garbage(&mut want, 9);
                 module.vec_znx_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want),
                     b,
                     k,

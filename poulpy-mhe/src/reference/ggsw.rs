@@ -161,12 +161,11 @@ where
             let (mut row_pt, mut scratch_2) = rest.take_glwe_plaintext_scratch(&circ);
             // First write, so its checks of `pt` and `sk` refuse on an untouched scratch.
             self.gglwe_compressed_encrypt_sk(&mut res.col0, pt, sk, seeds.new_public_seed(), source_xe, &mut scratch_2);
-            for col in 0..r {
-                self.vec_znx_zero(
-                    &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
-                    col,
-                );
-            }
+            self.vec_znx_zero(
+                r,
+                &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(&mut zero),
+                0,
+            );
             for j in 0..r {
                 // Entry (row, i) of `circ_s[j]` encrypts zero under `sk` over row `i` of
                 // the gadget row's common mask matrix; entry (row, l) of `circ_u[j]`
@@ -186,6 +185,7 @@ where
                         self.glwe_fill_mask_from_seed(&mut mask, circ_s.seed()[row * r + i]);
                         for (l, col) in cols.iter_mut().enumerate() {
                             self.vec_znx_copy(
+                                1,
                                 col.data_mut(),
                                 i + 1,
                                 &vec_znx_backend_ref_from_mut::<BE, Standard>(mask.data()),
@@ -209,11 +209,12 @@ where
                                 &mut scratch_2,
                             );
                         } else {
-                            self.vec_znx_zero(row_pt.data_mut(), 0);
+                            self.vec_znx_zero(1, row_pt.data_mut(), 0);
                         }
                         self.glwe_encrypt_sk_with_mask(col, &row_pt, u, source_xe, &mut scratch_2);
                         let mut dst = GGLWECompressedToBackendMut::<BE>::to_backend_mut(circ_u);
                         self.vec_znx_copy(
+                            1,
                             dst.at_view_mut(row, l).data_mut(),
                             0,
                             &vec_znx_backend_ref_from_mut::<BE, Standard>(col.data()),
@@ -299,6 +300,7 @@ where
                 let mut cell = res_be.at_view_mut(row, 0);
                 cell.set_canonical(true);
                 self.vec_znx_normalize(
+                    1,
                     cell.data_mut(),
                     base2k,
                     k,
@@ -314,7 +316,7 @@ where
             }
         }
         // tmp's body stays zero; its masks are rewritten per entry.
-        self.vec_znx_zero(tmp.data_mut(), 0);
+        self.vec_znx_zero(1, tmp.data_mut(), 0);
         for j in 1..=rank {
             let circ_u = GGLWECompressedToBackendRef::<BE>::to_backend_ref(&share.circ_u[j - 1]);
             let circ_s = GGLWECompressedToBackendRef::<BE>::to_backend_ref(&share.circ_s[j - 1]);
@@ -322,12 +324,12 @@ where
                 // (0, -b_1, .., -b_r) over the `circ_s` bodies decrypts under `u` to the
                 // cross term that the `circ_u` bodies in the mask columns cancel.
                 for i in 0..rank {
-                    self.vec_znx_negate(tmp.data_mut(), i + 1, circ_s.at_view(row, i).data(), 0);
+                    self.vec_znx_negate(1, tmp.data_mut(), i + 1, circ_s.at_view(row, i).data(), 0);
                 }
                 let mut cell = res_be.at_view_mut(row, j);
                 self.glwe_keyswitch(&mut cell, &tmp, &key, &mut scratch_1);
                 for l in 0..rank {
-                    self.vec_znx_add_assign(cell.data_mut(), l + 1, circ_u.at_view(row, l).data(), 0);
+                    self.vec_znx_add_assign(1, cell.data_mut(), l + 1, circ_u.at_view(row, l).data(), 0);
                 }
                 self.glwe_normalize_assign(&mut cell, &mut scratch_1);
             }

@@ -7,9 +7,8 @@ use poulpy_hal::{
         VmpApplyDftToDftTmpBytes,
     },
     layouts::{
-        Backend, Module, Ring, ScalarZnxToBackendMut, ScratchArena, Standard, VecZnx, VecZnxBigToBackendMut,
-        VecZnxBigToBackendRef, VecZnxDftBackendRef, VecZnxDftToBackendMut, VecZnxDftToBackendRef,
-        scalar_znx_as_vec_znx_backend_ref_from_mut, vec_znx_backend_ref_from_mut,
+        Backend, Module, Ring, ScalarZnxToBackendMut, ScratchArena, Standard, VecZnx, VecZnxBigToBackendRef, VecZnxDftBackendRef,
+        VecZnxDftToBackendMut, VecZnxDftToBackendRef, scalar_znx_as_vec_znx_backend_ref_from_mut, vec_znx_backend_ref_from_mut,
     },
     source::Source,
 };
@@ -48,9 +47,7 @@ where
     {
         let mut res = res.to_backend_mut();
         let (base2k, k) = (res.base2k().as_usize(), res.k().as_usize());
-        for col in 1..res.data.cols() {
-            self.vec_znx_fill_uniform_source(base2k, k, &mut res.data, col, source_xa);
-        }
+        self.vec_znx_fill_uniform_source(res.data.cols() - 1, base2k, k, &mut res.data, 1, source_xa);
     }
 
     fn glwe_fill_from_source_reference<R>(&self, res: &mut R, source: &mut Source)
@@ -60,9 +57,7 @@ where
         res.set_canonical(true);
         let mut res = res.to_backend_mut();
         let (base2k, k) = (res.base2k().as_usize(), res.k().as_usize());
-        for col in 0..res.data.cols() {
-            self.vec_znx_fill_uniform_source(base2k, k, &mut res.data, col, source);
-        }
+        self.vec_znx_fill_uniform_source(res.data.cols(), base2k, k, &mut res.data, 0, source);
     }
 }
 
@@ -154,6 +149,7 @@ where
         let n: usize = operand_degree(self.n(), &[infos.n()]);
 
         let dft = BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, 1, size));
+        let products = BE::scratch_aligned(self.vec_znx_dft_bytes_of(n, infos.rank().into(), size));
         let big = BE::scratch_aligned(self.vec_znx_big_bytes_of(n, 1, size.max(pt.size())));
         let finish = big
             .checked_add(
@@ -161,7 +157,8 @@ where
                     .max(self.vec_znx_big_normalize_tmp_bytes()),
             )
             .expect("GLWE encryption scratch overflow");
-        dft.checked_add(dft.max(finish)).expect("GLWE encryption scratch overflow")
+        dft.checked_add(products.max(finish))
+            .expect("GLWE encryption scratch overflow")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -306,7 +303,7 @@ where
         let lvl_2: usize = self.vec_znx_dft_bytes_of(n, rank + 1, size);
         let vmp: usize = self.vmp_apply_dft_to_dft_tmp_bytes(size, 1, 1, rank, rank + 1, size);
         let lvl_3: usize = BE::vec_znx_bytes_of(n, 1, vmp.div_ceil(BE::vec_znx_bytes_of(n, 1, 1))).max(
-            self.vec_znx_big_bytes_of(n, 1, size)
+            self.vec_znx_big_bytes_of(n, rank + 1, size)
                 + self
                     .vec_znx_idft_apply_tmp_bytes()
                     .max(self.vec_znx_big_normalize_tmp_bytes()),
@@ -493,17 +490,16 @@ where
             let scratch = scratch.borrow();
             let (mut u, scratch_1) = scratch.take_scalar_znx_scratch(n, rank);
             let (mut u_dft, scratch_1) = scratch_1.take_vec_znx_dft_scratch(n, rank, 1);
-            for l in 0..rank {
-                self.scalar_znx_fill_distribution(&mut u.to_backend_mut(), l, dist, &source_xu.new_private_seed());
-                self.vec_znx_dft_apply(
-                    1,
-                    0,
-                    &mut u_dft.to_backend_mut(),
-                    l,
-                    &scalar_znx_as_vec_znx_backend_ref_from_mut::<BE, Rg>(&u),
-                    l,
-                );
-            }
+            self.scalar_znx_fill_distribution(rank, &mut u.to_backend_mut(), 0, dist, source_xu);
+            self.vec_znx_dft_apply(
+                rank,
+                1,
+                0,
+                &mut u_dft,
+                0,
+                &scalar_znx_as_vec_znx_backend_ref_from_mut::<BE, Rg>(&u),
+                0,
+            );
 
             let (mut res_dft, mut scratch_1) = scratch_1.take_vec_znx_dft_scratch(n, rank + 1, work_size);
             self.vmp_apply_dft_to_dft(
@@ -515,41 +511,36 @@ where
             );
 
             {
-                let (mut ci_big, mut scratch_2) = scratch_1.borrow().take_vec_znx_big_scratch(n, 1, big_size);
-                for i in 0..rank + 1 {
-                    self.vec_znx_idft_apply(&mut ci_big.to_backend_mut(), 0, &res_dft.to_backend_ref(), i, &mut scratch_2);
-                    if i > 0 || body_noise {
-                        // The product keeps only leading whole limbs of the key. Add
-                        // fresh error at the selected grid, then normalize once.
-                        self.vec_znx_big_add_noise(
-                            base2k,
-                            k_sample.as_usize(),
-                            &mut ci_big,
-                            0,
-                            Noise::ENCRYPTION,
-                            &source_xe.new_private_seed(),
-                        );
-                    }
-
-                    if let Some((pt, col)) = &pt
-                        && *col == i
-                    {
-                        self.vec_znx_big_add_small_assign(&mut ci_big.to_backend_mut(), 0, &pt.data, 0);
-                    }
-
-                    self.vec_znx_big_normalize(
-                        &mut res.data,
-                        base2k,
-                        res_k,
-                        0,
-                        i,
-                        &ci_big.to_backend_ref(),
-                        base2k,
-                        0,
-                        None,
-                        &mut scratch_2,
-                    );
+                let (mut c_big, mut scratch_2) = scratch_1.borrow().take_vec_znx_big_scratch(n, rank + 1, big_size);
+                self.vec_znx_idft_apply(rank + 1, &mut c_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch_2.borrow());
+                // The product keeps only leading whole limbs of the key. Add
+                // fresh error at the selected grid, then normalize once.
+                let first = usize::from(!body_noise);
+                self.vec_znx_big_add_noise(
+                    rank + 1 - first,
+                    base2k,
+                    k_sample.as_usize(),
+                    &mut c_big,
+                    first,
+                    Noise::ENCRYPTION,
+                    source_xe,
+                );
+                if let Some((pt, col)) = &pt {
+                    self.vec_znx_big_add_small_assign(1, &mut c_big, *col, &pt.data, 0);
                 }
+                self.vec_znx_big_normalize(
+                    rank + 1,
+                    &mut res.data,
+                    base2k,
+                    res_k,
+                    0,
+                    0,
+                    &c_big.to_backend_ref(),
+                    base2k,
+                    0,
+                    &mut [],
+                    &mut scratch_2,
+                );
             }
         }
         res.set_canonical(true);
@@ -618,40 +609,39 @@ where
         // itself can hold the only use of the row plaintext's transform.
         let body_pt = match pt {
             GLWEEncryptSkPlaintext::Mask(pt) => {
-                self.vec_znx_dft_apply(1, 0, &mut sum, 0, &pt.data, 0);
-                self.svp_apply_dft_to_dft_assign(&mut sum, 0, &sk.data, 0);
+                self.vec_znx_dft_apply(1, 1, 0, &mut sum, 0, &pt.data, 0);
+                self.svp_apply_dft_to_dft_assign(1, &mut sum, 0, &sk.data, 0, 0);
                 None
             }
             GLWEEncryptSkPlaintext::MaskDft(pt, i) => {
-                self.svp_apply_dft_to_dft(&mut sum, 0, &sk.data, i, &pt, 0);
+                self.svp_apply_dft_to_dft(1, &mut sum, 0, &sk.data, i, 0, &pt, 0);
                 None
             }
             GLWEEncryptSkPlaintext::Body(pt) => {
-                self.vec_znx_dft_zero(&mut sum, 0);
+                self.vec_znx_dft_zero(1, &mut sum, 0);
                 pt
             }
         };
         {
             let masks = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
-            let (mut product, _) = work.borrow().take_vec_znx_dft_scratch(n, 1, size);
-            for i in 1..res.cols() {
-                self.vec_znx_dft_apply(1, 0, &mut product, 0, &masks, i);
-                self.svp_apply_dft_to_dft_assign(&mut product, 0, &sk.data, i - 1);
-                self.vec_znx_dft_sub_assign(&mut sum, 0, &product.to_backend_ref(), 0);
-            }
+            let rank = res.cols() - 1;
+            let (mut products, _) = work.borrow().take_vec_znx_dft_scratch(n, rank, size);
+            self.vec_znx_dft_apply(rank, 1, 0, &mut products, 0, &masks, 1);
+            self.svp_apply_dft_to_dft_assign(rank, &mut products, 0, &sk.data, 0, 1);
+            self.vec_znx_dft_sum_columns_sub_assign(rank, &mut sum, 0, &products.to_backend_ref(), 0);
         }
 
         // IDFT zero-extends the product. A low plaintext limb can break a tie
         // at the result precision, so retain it through the only rounding.
         let body_size = body_pt.as_ref().map_or(size, |pt| size.max(pt.size()));
         let (mut body, mut tmp) = work.take_vec_znx_big_scratch(n, 1, body_size);
-        self.vec_znx_idft_apply(&mut body, 0, &sum.to_backend_ref(), 0, &mut tmp);
-        self.vec_znx_big_add_noise(base2k, k, &mut body, 0, Noise::ENCRYPTION, &source_xe.new_private_seed());
+        self.vec_znx_idft_apply(1, &mut body, 0, &sum.to_backend_ref(), 0, &mut tmp);
+        self.vec_znx_big_add_noise(1, base2k, k, &mut body, 0, Noise::ENCRYPTION, source_xe);
         if let Some(pt) = body_pt
             && let Some(live) = precision_limbs::<BE, Rg>(&pt.data, pt.base2k(), pt.k())
         {
-            self.vec_znx_big_add_small_assign(&mut body, 0, &live, 0);
+            self.vec_znx_big_add_small_assign(1, &mut body, 0, &live, 0);
         }
-        self.vec_znx_big_normalize(res, base2k, k, 0, 0, &body.to_backend_ref(), base2k, 0, None, &mut tmp);
+        self.vec_znx_big_normalize(1, res, base2k, k, 0, 0, &body.to_backend_ref(), base2k, 0, &mut [], &mut tmp);
     }
 }

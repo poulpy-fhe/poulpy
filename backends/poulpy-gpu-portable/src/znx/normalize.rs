@@ -132,6 +132,34 @@ pub(crate) fn center<W: Word>(value: W, ab: u32, half: W) -> (W, W) {
     (value - W::left(carry, ab), carry)
 }
 
+/// The first word and the stride of the residues of column `col`, which a tensor product holds among its diagonal columns
+/// or the others.
+#[cube]
+#[allow(clippy::too_many_arguments)]
+fn residue_column(
+    col: u32,
+    base: u32,
+    step: u32,
+    stride: u32,
+    diagonals: u32,
+    cross_base: u32,
+    cross_step: u32,
+    cross_stride: u32,
+    #[comptime] tensor: bool,
+) -> (u32, u32) {
+    let mut first = base + col * step;
+    let mut next = stride;
+    if comptime!(tensor) {
+        let before = (diagonals & ((1u32 << col) - 1u32)).count_ones();
+        first = base + before * step;
+        if (diagonals >> col) & 1u32 == 0u32 {
+            first = cross_base + (col - before) * cross_step;
+            next = cross_stride;
+        }
+    }
+    (first, next)
+}
+
 #[cube(launch_unchecked)]
 #[allow(clippy::too_many_arguments, unused_assignments)]
 #[allow(
@@ -173,8 +201,23 @@ fn normalize_kernel<W: Word, D: Cell>(
     res_step: u32,
     a_step: u32,
     dft_step: u32,
-    // The first columns, which read `a`.
+    // The columns of a tensor product: those of `diagonals` follow each other at `dft_base`, the others here.
+    diagonals: u32,
+    cross_base: u32,
+    cross_step: u32,
+    cross_stride: u32,
+    // The columns that read `a`: the first ones, or those from `a_from` of a grid. The others of a source of limbs are
+    // zero.
     a_cols: u32,
+    a_from: u32,
+    // The destinations of a grid: `run` of them `res_step` words apart, `rows` such runs `row_step` apart, and the next
+    // ones `block_step` apart.
+    run: u32,
+    rows: u32,
+    row_step: u32,
+    block_step: u32,
+    // The words from the residues of a run of a grid to those of the next one.
+    dft_row_step: u32,
     // The first columns, whose addend a mapped source takes before it is mapped too.
     bodies: u32,
     // The power `X` is mapped to once the digits are formed, or the inverse of the one the source is mapped by.
@@ -238,9 +281,13 @@ fn normalize_kernel<W: Word, D: Cell>(
     q_base: u32,
     q_stride: u32,
     q_size: u32,
+    // The words from each column to the next of the quotient, or of the sum.
+    q_step: u32,
     r_base: u32,
     r_stride: u32,
     r_size: u32,
+    // The same of the remainder.
+    r_step: u32,
     // The limbs of the remainder below its first, least significant first.
     rem_stream: u32,
     // Whether the remainder has a limb, the bits its first limb takes below the precision, and the zero bits
@@ -249,8 +296,7 @@ fn normalize_kernel<W: Word, D: Cell>(
     rem_top_bits: u32,
     rem_pad: u32,
     #[comptime] c: Consts,
-    // The source is `dft`, the output of an inverse transform.
-    #[comptime] residues: bool,
+    #[comptime] origin: Origin,
     #[comptime] invariant: bool,
     // The source limbs are sums of this many constant products, `a_size` of them.
     #[comptime] products: u32,
@@ -258,16 +304,20 @@ fn normalize_kernel<W: Word, D: Cell>(
     #[comptime] b_n: u32,
     // Some product is rotated.
     #[comptime] rotated: bool,
-    // The output is written through the automorphism, over the standard ring.
-    #[comptime] permuted: bool,
-    // The residues, with `a` in the first `bodies` columns, are mapped before `a` is added, over the standard ring.
-    #[comptime] mapped: bool,
+    #[comptime] mapping: Mapping,
+    // The destinations are those of a grid.
+    #[comptime] grid: bool,
     // The launch hands over the carry of its rounding.
     #[comptime] carry: bool,
     // The launch hands over the sum it rounds, which it reads from residues.
     #[comptime] sum: bool,
+    // Whether the digits replace the limbs of the destination, or join them.
+    #[comptime] store: Store,
     #[comptime] split: bool,
 ) {
+    let residues = comptime!(origin != Origin::Limbs);
+    let permuted = comptime!(mapping == Mapping::Output);
+    let mapped = comptime!(mapping == Mapping::Source);
     // A unit then also streams the reflection `j = n - i` (the `_j` values) in lockstep with `i`.
     let pair = comptime!(residues && invariant);
     let unit = ABSOLUTE_POS as u32;
@@ -275,9 +325,42 @@ fn normalize_kernel<W: Word, D: Cell>(
         let col = unit / units;
         let i = unit - col * units;
         let j = (n - i) & (n - 1u32);
-        let res_base = res_base + col * res_step;
-        let a_base = a_base + col * a_step;
-        let dft_base = dft_base + col * dft_step;
+        let mut res_base = res_base;
+        let mut a_col = col;
+        if comptime!(grid) {
+            let runs = col / run;
+            let block = runs / rows;
+            res_base += (col - runs * run) * res_step + (runs - block * rows) * row_step + block * block_step;
+            // Columns below `a_from` wrap past `a_cols`.
+            a_col = col - a_from;
+        } else {
+            res_base += col * res_step;
+        }
+        let a_base = a_base + a_col * a_step;
+        let mut q_base = q_base;
+        let mut r_base = r_base;
+        if comptime!(carry || sum) {
+            q_base += col * q_step;
+            r_base += col * r_step;
+        }
+        let mut dft_col = col;
+        let mut dft_base = dft_base;
+        if comptime!(grid) {
+            let runs = col / run;
+            dft_col = col - runs * run;
+            dft_base += runs * dft_row_step;
+        }
+        let (dft_base, dft_stride) = residue_column(
+            dft_col,
+            dft_base,
+            dft_step,
+            dft_stride,
+            diagonals,
+            cross_base,
+            cross_step,
+            cross_stride,
+            comptime!(origin == Origin::Tensor),
+        );
         // Where the digits of coefficient `i` go, negated when `i * automorphism` wraps past `n`.
         let mut to = i;
         let mut negate = false;
@@ -307,6 +390,10 @@ fn normalize_kernel<W: Word, D: Cell>(
         let mut left = a_size;
         if residues {
             left = dft_size;
+        } else if comptime!(products == 0) {
+            if a_col >= a_cols {
+                left = 0u32;
+            }
         }
         // The limb the stream stops at: a carry is of the limbs that weigh less than one.
         let mut stop = 0u32;
@@ -556,7 +643,7 @@ fn normalize_kernel<W: Word, D: Cell>(
                                     x_lo = W::of(0u32) - x_lo;
                                 }
                             }
-                            if left < a_size && col < a_cols {
+                            if left < a_size && a_col < a_cols {
                                 let row = a_base + left * a_stride;
                                 let sum = add_word::<W>(x_lo, x_hi, a[(row + i) as usize]);
                                 x_lo = sum.0;
@@ -752,6 +839,12 @@ fn normalize_kernel<W: Word, D: Cell>(
                 if comptime!(permuted) {
                     stored = W::pick(negate, W::of(0u32) - digit, digit);
                 }
+                if comptime!(store == Store::Add) {
+                    stored += res[(row + to) as usize];
+                }
+                if comptime!(store == Store::Subtract) {
+                    stored = res[(row + to) as usize] - stored;
+                }
                 res[(row + to) as usize] = stored;
                 if pair {
                     let (digit_j, carry_j) = emit::<W>(result_j, rounding_j, sticky_j, field, width, zeroes, precision_padding);
@@ -828,12 +921,14 @@ fn normalize_kernel<W: Word, D: Cell>(
             }
         }
 
-        let first = active_size + tail_start;
-        for limb in first..min(res_size, first + tail_size) {
-            let row = res_base + limb * res_stride;
-            res[(row + i) as usize] = W::of(0u32);
-            if pair {
-                res[(row + j) as usize] = W::of(0u32);
+        if comptime!(store == Store::Replace) {
+            let first = active_size + tail_start;
+            for limb in first..min(res_size, first + tail_size) {
+                let row = res_base + limb * res_stride;
+                res[(row + i) as usize] = W::of(0u32);
+                if pair {
+                    res[(row + j) as usize] = W::of(0u32);
+                }
             }
         }
         if comptime!(split) {
@@ -872,8 +967,8 @@ fn normalize_kernel<W: Word, D: Cell>(
 
 /// What a normalization reads.
 enum Source<'a, RT: GpuRuntime> {
-    /// `i64` or `i128` limbs.
-    Limbs(&'a Column),
+    /// `i64` or `i128` limbs, which the first `cols` columns of a launch read, each its own. The others are zero.
+    Limbs { a: &'a Column, cols: usize },
     /// The output of an inverse transform, plus the first limbs of an `i64` column, which the first `cols` columns
     /// of a launch add, each its own.
     Residues {
@@ -902,10 +997,68 @@ struct Batch {
     res_step: u32,
     a_step: u32,
     dft_step: u32,
+    /// The columns the residues of a tensor product hold apart.
+    cross: Option<Cross>,
+    /// The destinations past a first run of them.
+    grid: Option<Runs>,
     /// The automorphism of the standard ring the launch applies.
     automorphism: Option<Twist>,
     /// The first columns, whose addend a [`Twist::Source`] maps with the residues.
     bodies: usize,
+    store: Store,
+}
+
+/// The columns of a tensor product past its diagonal ones, `step` words apart from word `base` of the same buffer.
+#[derive(Clone, Copy)]
+struct Cross {
+    /// The diagonal columns, one bit each.
+    diagonals: u32,
+    base: u32,
+    step: u32,
+    stride: u32,
+}
+
+/// The destinations of a [`Grid`] past its first run.
+#[derive(Clone, Copy)]
+struct Runs {
+    run: u32,
+    rows: u32,
+    row_step: u32,
+    block_step: u32,
+    dft_row_step: u32,
+    /// The first column that reads the addend.
+    a_from: u32,
+}
+
+/// The ring map a launch applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Mapping {
+    Identity,
+    /// The output is written through an automorphism, over the standard ring.
+    Output,
+    /// The residues, with the addend of the first columns, are mapped before the addend joins, over the standard ring.
+    Source,
+}
+
+/// Where a launch reads what it normalizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Origin {
+    /// Limbs, or the products that make them.
+    Limbs,
+    /// The output of an inverse transform.
+    Residues,
+    /// That of the columns of a tensor product.
+    Tensor,
+}
+
+/// What a normalization does with its digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Store {
+    Replace,
+    /// Each limb gains its digit.
+    Add,
+    /// Each limb loses its digit.
+    Subtract,
 }
 
 /// An automorphism of the standard ring by its power of `X`, below twice the degree.
@@ -935,8 +1088,11 @@ impl Batch {
         res_step: 0,
         a_step: 0,
         dft_step: 0,
+        cross: None,
+        grid: None,
         automorphism: None,
         bodies: 0,
+        store: Store::Replace,
     };
 }
 
@@ -950,7 +1106,16 @@ pub(crate) struct CarryColumns<'a> {
 
 /// What a normalization hands over beside its output, in the same walk.
 #[derive(Clone, Copy)]
-pub(crate) enum Taken<'a> {
+pub(crate) struct Taken<'a> {
+    /// What its first column hands over.
+    pub(crate) first: First<'a>,
+    /// The words from a column to the next of the sum, or of the quotient and of the remainder: read past one column.
+    pub(crate) steps: [u32; 2],
+}
+
+/// What one column of a normalization hands over.
+#[derive(Clone, Copy)]
+pub(crate) enum First<'a> {
     /// The carry of its rounding.
     Carry(CarryColumns<'a>),
     /// The complete sum on wide words. A residue source requires exactly its limb count.
@@ -984,19 +1149,27 @@ pub(crate) fn check_normalize(
 }
 
 /// Normalizes every limb of `res` from `a`. `res` may be `a` itself when
-/// `offset <= 0` and both radices are equal: a digit is only written once the
-/// limbs it depends on have been read.
+/// both radices are equal and `offset` is below them: a limb is only written
+/// once it has been read.
 pub(crate) fn normalize<RT: GpuRuntime>(res: &Column, res_base2k: usize, res_k: usize, offset: i64, a: &Column, a_base2k: usize) {
     assert!(res.n == a.n, "normalization between different degrees");
     if a.words == 2 && (res_base2k > KERNEL_RADIX || a_base2k > KERNEL_RADIX) {
         return normalize_big_on_host::<RT>(res, res_base2k, res_k, offset, a, a_base2k, None);
     }
-    launch::<RT>(res, res_base2k, res_k, offset, Source::Limbs(a), a_base2k, None, Batch::ONE);
+    launch::<RT>(
+        res,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Limbs { a, cols: 1 },
+        a_base2k,
+        None,
+        Batch::ONE,
+    );
 }
 
 /// [`normalize`] of every column of `a` into the same column of `res`, in one launch, at radices up to
-/// [`KERNEL_RADIX`].
-#[cfg(any(feature = "enable-ckks", feature = "enable-bin-fhe"))]
+/// [`KERNEL_RADIX`]. The columns of `res` past those of `a` are zero.
 pub(crate) fn normalize_columns<RT: GpuRuntime>(
     res: &Columns,
     res_base2k: usize,
@@ -1005,22 +1178,75 @@ pub(crate) fn normalize_columns<RT: GpuRuntime>(
     a: &Columns,
     a_base2k: usize,
 ) {
+    normalize_columns_as::<RT>(res, res_base2k, res_k, offset, a, a_base2k, Store::Replace)
+}
+
+/// [`normalize_columns`] of `i128` sources, each column handing over what `taken` names, as [`normalize_taking`] does.
+/// `res` has limbs.
+pub(crate) fn normalize_columns_taking<RT: GpuRuntime>(
+    res: &Columns,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    taken: Taken<'_>,
+    a: &Columns,
+    a_base2k: usize,
+) {
     assert!(res.first.n == a.first.n, "normalization between different degrees");
-    assert!(res.count == a.count, "normalization between different column counts");
+    assert!(a.first.words == 2, "a witness is of the rounding of a sum on wide words");
     let batch = Batch {
         cols: res.count,
         res_step: res.step,
         a_step: a.step,
-        dft_step: 0,
-        automorphism: None,
-        bodies: 0,
+        ..Batch::ONE
     };
     launch::<RT>(
         &res.first,
         res_base2k,
         res_k,
         offset,
-        Source::Limbs(&a.first),
+        Source::Limbs {
+            a: &a.first,
+            cols: a.count,
+        },
+        a_base2k,
+        Some(taken),
+        batch,
+    );
+}
+
+/// [`normalize_columns`], the digits stored as `store` says. Unless they replace the limbs of `res`, `res` overlaps
+/// no source, and keeps its limbs past the precision `res_k`.
+pub(crate) fn normalize_columns_as<RT: GpuRuntime>(
+    res: &Columns,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    a: &Columns,
+    a_base2k: usize,
+    store: Store,
+) {
+    assert!(res.first.n == a.first.n, "normalization between different degrees");
+    let batch = Batch {
+        cols: res.count,
+        res_step: res.step,
+        a_step: a.step,
+        dft_step: 0,
+        cross: None,
+        grid: None,
+        automorphism: None,
+        bodies: 0,
+        store,
+    };
+    launch::<RT>(
+        &res.first,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Limbs {
+            a: &a.first,
+            cols: a.count,
+        },
         a_base2k,
         None,
         batch,
@@ -1044,9 +1270,9 @@ pub(crate) fn normalize_taking<RT: GpuRuntime>(
     assert!(a.words == 2, "a witness is of the rounding of a sum on wide words");
     if res_base2k > KERNEL_RADIX || a_base2k > KERNEL_RADIX {
         // The host stage, at radices no kernel serves: the carry from it, and the sum from a copy of the source.
-        return match taken {
-            Taken::Carry(carry) => normalize_big_on_host::<RT>(res, res_base2k, res_k, offset, a, a_base2k, Some(&carry)),
-            Taken::Sum(sum) => {
+        return match taken.first {
+            First::Carry(carry) => normalize_big_on_host::<RT>(res, res_base2k, res_k, offset, a, a_base2k, Some(&carry)),
+            First::Sum(sum) => {
                 super::lincomb::<RT>(sum, sum.size, super::Term::plus(a), super::Term::zero(sum));
                 normalize_big_on_host::<RT>(res, res_base2k, res_k, offset, a, a_base2k, None)
             }
@@ -1057,7 +1283,7 @@ pub(crate) fn normalize_taking<RT: GpuRuntime>(
         res_base2k,
         res_k,
         offset,
-        Source::Limbs(a),
+        Source::Limbs { a, cols: 1 },
         a_base2k,
         Some(taken),
         Batch::ONE,
@@ -1191,8 +1417,11 @@ pub(crate) fn normalize_products<RT: GpuRuntime>(
         res_step: res.step,
         a_step,
         dft_step: 0,
+        cross: None,
+        grid: None,
         automorphism: None,
         bodies: 0,
+        store: Store::Replace,
     };
     launch::<RT>(
         &res.first,
@@ -1248,7 +1477,7 @@ pub(crate) fn normalize_residues<RT: GpuRuntime>(
 }
 
 /// [`normalize_residues`] of the columns `dft`, `dft_step` words apart, each into the column of `res` of its rank, in
-/// one launch, with what `addend` joins to them over the limbs both have. With `automorphism`, an odd power over the
+/// one launch, with what `addend` joins to them over the limbs both have, and hands over what `taken` names. With `automorphism`, an odd power over the
 /// standard ring, the columns written are the images of the normalized ones under `X -> X^automorphism`, and `res`
 /// overlaps no source. Neither does it overlap an [`Addend::Mapped`], which is not permuted.
 #[allow(clippy::too_many_arguments)]
@@ -1263,6 +1492,7 @@ pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
     addend: Option<&Addend>,
     a_base2k: usize,
     automorphism: Option<i64>,
+    taken: Option<Taken<'_>>,
 ) {
     assert!(res.first.n == dft.n, "normalization between different degrees");
     let power = |p: i64| {
@@ -1307,8 +1537,11 @@ pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
         res_step: res.step,
         a_step,
         dft_step,
+        cross: None,
+        grid: None,
         automorphism: twist,
         bodies,
+        store: Store::Replace,
     };
     launch::<RT>(
         &res.first,
@@ -1322,7 +1555,170 @@ pub(crate) fn normalize_residues_columns<RT: GpuRuntime>(
             tables,
         },
         a_base2k,
+        taken,
+        batch,
+    );
+}
+
+/// Columns in three nested steps: column `(i, j, l)`, the `i + counts[0] * (j + counts[1] * l)`-th, is `first` moved
+/// `i * steps[0] + j * steps[1] + l * steps[2]` words.
+#[cfg(feature = "enable-core")]
+pub(crate) struct Grid {
+    pub(crate) first: Column,
+    pub(crate) counts: [usize; 3],
+    pub(crate) steps: [u32; 3],
+}
+
+#[cfg(feature = "enable-core")]
+impl Grid {
+    /// The launch of every column, whose columns from `a_from` read an addend, and whose residues are `dft_steps[0]` words
+    /// apart in a run and `dft_steps[1]` from a run to the next.
+    fn batch(&self, a_from: usize, dft_steps: [u32; 2]) -> Batch {
+        let [run, rows, blocks] = self.counts;
+        Batch {
+            cols: run * rows * blocks,
+            res_step: self.steps[0],
+            dft_step: dft_steps[0],
+            grid: Some(Runs {
+                run: run as u32,
+                rows: rows as u32,
+                row_step: self.steps[1],
+                block_step: self.steps[2],
+                dft_row_step: dft_steps[1],
+                a_from: a_from as u32,
+            }),
+            ..Batch::ONE
+        }
+    }
+}
+
+/// [`normalize_columns`] into the columns of a grid, which has as many as `a`.
+#[cfg(feature = "enable-bin-fhe")]
+pub(crate) fn normalize_grid<RT: GpuRuntime>(
+    res: &Grid,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    a: &Columns,
+    a_base2k: usize,
+) {
+    assert!(res.first.n == a.first.n, "normalization between different degrees");
+    let batch = Batch {
+        a_step: a.step,
+        ..res.batch(0, [0, 0])
+    };
+    assert!(batch.cols == a.count, "a grid takes one column each");
+    launch::<RT>(
+        &res.first,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Limbs {
+            a: &a.first,
+            cols: a.count,
+        },
+        a_base2k,
         None,
+        batch,
+    );
+}
+
+/// [`normalize_residues_columns`] into the columns of a grid, from residues `dft_steps[0]` words apart in a run of them and
+/// `dft_steps[1]` from a run to the next, the columns of `addend` joined to those from its first element on.
+#[cfg(feature = "enable-core")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn normalize_residues_grid<RT: GpuRuntime>(
+    tables: RingTables<'_, RT>,
+    res: &Grid,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    dft: &DftColumn,
+    dft_steps: [u32; 2],
+    addend: Option<(usize, &Columns)>,
+    a_base2k: usize,
+) {
+    let (a_from, addend) = addend.map_or((0, None), |(first, columns)| (first, Some(columns)));
+    assert!(
+        res.first.n == dft.n && addend.is_none_or(|addend| addend.first.n == dft.n && addend.first.words == 1),
+        "normalization between different degrees"
+    );
+    let batch = Batch {
+        a_step: addend.map_or(0, |addend| addend.step),
+        ..res.batch(a_from, dft_steps)
+    };
+    launch::<RT>(
+        &res.first,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Residues {
+            dft,
+            addend: addend.map(|addend| &addend.first),
+            cols: addend.map_or(0, |addend| addend.count),
+            tables,
+        },
+        a_base2k,
+        None,
+        batch,
+    );
+}
+
+/// The most columns [`normalize_tensor`] takes.
+pub(crate) const TENSOR_COLUMNS: usize = 32;
+
+/// [`normalize_residues`] of the columns of a tensor product into those of `res`, in one launch: `diag` is the first of the
+/// `a_i * b_i`, and `cross` of the others in row order, each `4 * n` words before the next one in one buffer. It hands over
+/// what `taken` names.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn normalize_tensor<RT: GpuRuntime>(
+    tables: RingTables<'_, RT>,
+    res: &Columns,
+    res_base2k: usize,
+    res_k: usize,
+    offset: i64,
+    diag: &DftColumn,
+    cross: &DftColumn,
+    a_base2k: usize,
+    taken: Option<Taken<'_>>,
+) {
+    assert!(
+        res.first.n == diag.n && diag.n == cross.n && diag.size == cross.size && diag.binding.id == cross.binding.id,
+        "the columns of a tensor product are of one shape and one buffer"
+    );
+    let cols = (1..)
+        .find(|cols| cols * (cols + 1) / 2 >= res.count)
+        .expect("an unbounded search");
+    assert!(
+        cols * (cols + 1) / 2 == res.count && res.count <= TENSOR_COLUMNS,
+        "a tensor has one column per pair of columns"
+    );
+    let step = 4 * diag.n as u32;
+    let batch = Batch {
+        cols: res.count,
+        res_step: res.step,
+        dft_step: step,
+        cross: Some(Cross {
+            diagonals: (0..cols).map(|i| 1u32 << (i * cols + i - i * (i + 1) / 2)).sum(),
+            base: cross.base,
+            step,
+            stride: cross.stride,
+        }),
+        ..Batch::ONE
+    };
+    launch::<RT>(
+        &res.first,
+        res_base2k,
+        res_k,
+        offset,
+        Source::Residues {
+            dft: diag,
+            addend: None,
+            cols: 0,
+            tables,
+        },
+        a_base2k,
+        taken,
         batch,
     );
 }
@@ -1351,9 +1747,14 @@ fn launch<RT: GpuRuntime>(
         batch.automorphism.is_none() || taken.is_none(),
         "a permuted normalization hands over nothing"
     );
-    let (carry, sum) = match taken {
-        Some(Taken::Carry(carry)) => (Some(carry), None),
-        Some(Taken::Sum(sum)) => (None, Some(sum)),
+    let accumulate = batch.store != Store::Replace;
+    assert!(
+        !accumulate || (taken.is_none() && matches!(source, Source::Limbs { .. })),
+        "an accumulating normalization reads limbs and hands over nothing"
+    );
+    let (carry, sum) = match taken.map(|taken| taken.first) {
+        Some(First::Carry(carry)) => (Some(carry), None),
+        Some(First::Sum(sum)) => (None, Some(sum)),
         None => (None, None),
     };
     assert!(res.words == 1, "normalization writes `i64` limbs");
@@ -1369,7 +1770,7 @@ fn launch<RT: GpuRuntime>(
         );
         match &source {
             Source::Residues { dft, .. } => assert!(sum.size == dft.size, "the sum of residues has their limbs"),
-            Source::Limbs(a) => {
+            Source::Limbs { a, .. } => {
                 assert!(a.words == 2, "a sum is of a source on wide words");
                 assert!(sum.size >= a.size, "the sum must hold every source limb");
             }
@@ -1384,6 +1785,16 @@ fn launch<RT: GpuRuntime>(
         );
         assert!(carry.quotient.size >= 1, "the quotient has no limb");
     }
+    let origin = match (&source, batch.cross) {
+        (Source::Residues { .. }, Some(_)) => Origin::Tensor,
+        (Source::Residues { .. }, None) => Origin::Residues,
+        _ => Origin::Limbs,
+    };
+    let mapping = match batch.automorphism {
+        None => Mapping::Identity,
+        Some(Twist::Output(_)) => Mapping::Output,
+        Some(Twist::Source(_)) => Mapping::Source,
+    };
     // What a launch hands over is written whatever the limbs of the destination.
     if res.n == 0 || (res.size == 0 && taken.is_none()) {
         return;
@@ -1399,9 +1810,9 @@ fn launch<RT: GpuRuntime>(
         Source::Products { terms, .. } => terms,
         _ => &[],
     };
-    // `a_cols` counts the columns that read `a`: all of them for limbs.
+    // `a_cols` counts the columns that read `a`.
     let (a, a_size, a_cols, dft, basis, invariant, source_size) = match source {
-        Source::Limbs(a) => (a, a.size, batch.cols, None, a.binding.clone(), false, a.size),
+        Source::Limbs { a, cols } => (a, a.size, cols.min(batch.cols), None, a.binding.clone(), false, a.size),
         Source::Products { size, .. } => (res, size, batch.cols, None, res.binding.clone(), false, size),
         Source::Residues {
             dft,
@@ -1444,6 +1855,7 @@ fn launch<RT: GpuRuntime>(
         _ if carry.is_some() => Label::NormalizeBigCarry,
         _ if sum.is_some() => Label::NormalizeBigSum,
         (false, 2) => Label::NormalizeBig,
+        _ if accumulate => Label::NormalizeLimbsAdd,
         _ => Label::NormalizeLimbs,
     };
     let (drop, insert) = shift_bits(source_size, a_base2k, res_k, offset);
@@ -1453,7 +1865,7 @@ fn launch<RT: GpuRuntime>(
             terms.iter().map(|term| 8 * batch.cols * b_n * limbs(term)).sum()
         }
         Some(dft) => batch.cols * dft.size * 16 + a_cols * a_size * 8,
-        None => batch.cols * a_size * 8 * a.words as usize,
+        None => a_cols * a_size * 8 * a.words as usize,
     };
     // `invariant` holds for residues only, where the kernel pairs each coefficient with its reflection.
     let units = if invariant { res.n / 2 + 1 } else { res.n };
@@ -1502,7 +1914,8 @@ fn launch<RT: GpuRuntime>(
     }
     tail = tail.max((r_size as u64).saturating_sub(lead));
     let passes = walk + tail.div_ceil(LIMBS_PER_LAUNCH).saturating_sub(1);
-    let bytes = res.n * (batch.cols * res.size * 8 + source_bytes + carry_bytes);
+    let res_bytes = batch.cols * res.size * 8 * if accumulate { 2 } else { 1 };
+    let bytes = res.n * (res_bytes + source_bytes + batch.cols * carry_bytes);
     // The kernel counts passes, fields and limbs in 32 bits.
     let word = |x: u64| u32::try_from(x).expect("normalization walk beyond the 32-bit range");
     let _ = word(passes.max(fields).max(active_size as u64 + tail) + 2 * LIMBS_PER_LAUNCH);
@@ -1540,7 +1953,17 @@ fn launch<RT: GpuRuntime>(
                 batch.res_step,
                 batch.a_step,
                 batch.dft_step,
+                batch.cross.map_or(0, |cross| cross.diagonals),
+                batch.cross.map_or(0, |cross| cross.base),
+                batch.cross.map_or(0, |cross| cross.step),
+                batch.cross.map_or(0, |cross| cross.stride),
                 a_cols as u32,
+                batch.grid.map_or(0, |grid| grid.a_from),
+                batch.grid.map_or(1, |grid| grid.run),
+                batch.grid.map_or(1, |grid| grid.rows),
+                batch.grid.map_or(0, |grid| grid.row_step),
+                batch.grid.map_or(0, |grid| grid.block_step),
+                batch.grid.map_or(0, |grid| grid.dft_row_step),
                 batch.bodies as u32,
                 match batch.automorphism {
                     Some(Twist::Output(power) | Twist::Source(power)) => power,
@@ -1600,15 +2023,17 @@ fn launch<RT: GpuRuntime>(
                 quotient.base,
                 quotient.stride,
                 carry.map_or(sum.map_or(0, |sum| sum.size as u32), |carry| carry.quotient.size as u32),
+                taken.map_or(0, |taken| taken.steps[0]),
                 remainder.base,
                 remainder.stride,
                 r_size as u32,
+                taken.map_or(0, |taken| taken.steps[1]),
                 word(limbs_below.stream),
                 limbs_below.top,
                 limbs_below.top_bits,
                 limbs_below.pad,
             ];
-            [Consts::get(), dft.is_some(), invariant, terms.len() as u32, b_n as u32, rotated, matches!(batch.automorphism, Some(Twist::Output(_))), matches!(batch.automorphism, Some(Twist::Source(_))), carry.is_some(), sum.is_some(), passes > 1]
+            [Consts::get(), origin, invariant, terms.len() as u32, b_n as u32, rotated, mapping, batch.grid.is_some(), carry.is_some(), sum.is_some(), batch.store, passes > 1]
         ) };
         }
         // Without residues their arguments repeat `a`, as the words of `a`: one buffer. A device without 64-bit

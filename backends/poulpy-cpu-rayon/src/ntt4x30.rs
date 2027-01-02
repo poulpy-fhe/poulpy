@@ -833,6 +833,7 @@ where
 
     fn vec_znx_gadget_decompose(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -841,11 +842,18 @@ where
         k_digit: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::normalize::vec_znx_gadget_decompose_par::<Self, Self, Rg>(res, res_col, a, a_col, base2k, k_digit);
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                $crate::normalize::vec_znx_gadget_decompose_par::<Self, Self, Rg>(res, res_col, a, a_col, base2k, k_digit);
+            },
+        );
     }
 
     fn vec_znx_normalize(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -856,20 +864,27 @@ where
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::normalize::vec_znx_normalize_par::<$base, Self, Rg>(
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            a,
-            a_base2k,
-            a_col,
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                $crate::normalize::vec_znx_normalize_par::<$base, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    a,
+                    a_base2k,
+                    a_col,
+                );
+            },
         );
     }
 
     fn vec_znx_normalize_assign(
         _module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         a_offset: i64,
@@ -877,7 +892,9 @@ where
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::normalize::vec_znx_normalize_assign_par::<$base, Self, Rg>(base2k, k, a_offset, a, a_col);
+        $crate::__private::poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+            $crate::normalize::vec_znx_normalize_assign_par::<$base, Self, Rg>(base2k, k, a_offset, a, a_col);
+        });
     }
 }
 unsafe impl HalModuleImpl for $rayon
@@ -1113,6 +1130,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn cnv_by_const_apply(
         _module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1122,29 +1140,35 @@ where
         b_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if RayonTaskExecutor::should_serialize_inner() {
-            ntt4x30_cnv_by_const_apply_portable::<Self, SerialTaskExecutor, Rg>(
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                &mut [],
-            );
-        } else {
-            ntt4x30_cnv_by_const_apply_portable::<Self, RayonTaskExecutor, Rg>(
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                &mut [],
-            );
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if RayonTaskExecutor::should_serialize_inner() {
+                    ntt4x30_cnv_by_const_apply_portable::<Self, SerialTaskExecutor, Rg>(
+                        cnv_offset,
+                        res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        &mut [],
+                    );
+                } else {
+                    ntt4x30_cnv_by_const_apply_portable::<Self, RayonTaskExecutor, Rg>(
+                        cnv_offset,
+                        res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        &mut [],
+                    );
+                }
+            },
+        );
     }
 
     fn cnv_by_const_apply_add_tmp_bytes(
@@ -1160,6 +1184,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn cnv_by_const_apply_add(
         _module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1169,34 +1194,41 @@ where
         b_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        if RayonTaskExecutor::should_serialize_inner() {
-            ntt4x30_cnv_by_const_apply_add_portable::<Self, SerialTaskExecutor, Rg>(
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                &mut [],
-            );
-        } else {
-            ntt4x30_cnv_by_const_apply_add_portable::<Self, RayonTaskExecutor, Rg>(
-                cnv_offset,
-                res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                &mut [],
-            );
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if RayonTaskExecutor::should_serialize_inner() {
+                    ntt4x30_cnv_by_const_apply_add_portable::<Self, SerialTaskExecutor, Rg>(
+                        cnv_offset,
+                        res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        &mut [],
+                    );
+                } else {
+                    ntt4x30_cnv_by_const_apply_add_portable::<Self, RayonTaskExecutor, Rg>(
+                        cnv_offset,
+                        res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        &mut [],
+                    );
+                }
+            },
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
     fn cnv_apply_dft(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1204,22 +1236,31 @@ where
         a_col: usize,
         b: &$crate::__private::poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
         b_col: usize,
+        b_step: usize,
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let tmp = apply_scratch::<Rg>(res.size(), scratch);
-        <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft::<Self, RayonTaskExecutor>(
-            base_module(module),
-            module,
-            cnv_offset,
-            res,
-            res_col,
-            a,
-            a_col,
-            b,
-            b_col,
-            b_galois,
-            tmp,
+        $crate::__private::poulpy_hal::oep::for_each_cnv_column(
+            cols,
+            (res_col, res.cols()),
+            (a_col, a.cols()),
+            (b_col, b_step, b.cols()),
+            |[res_col, a_col, b_col]| {
+                let tmp = apply_scratch::<Rg>(res.size(), scratch);
+                <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft::<Self, RayonTaskExecutor>(
+                    base_module(module),
+                    module,
+                    cnv_offset,
+                    res,
+                    res_col,
+                    a,
+                    a_col,
+                    b,
+                    b_col,
+                    b_galois,
+                    tmp,
+                );
+            },
         );
     }
 
@@ -1236,6 +1277,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn cnv_apply_dft_add(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1243,22 +1285,31 @@ where
         a_col: usize,
         b: &$crate::__private::poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
         b_col: usize,
+        b_step: usize,
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let tmp = apply_scratch::<Rg>(res.size(), scratch);
-        <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft_add::<Self, RayonTaskExecutor>(
-            base_module(module),
-            module,
-            cnv_offset,
-            res,
-            res_col,
-            a,
-            a_col,
-            b,
-            b_col,
-            b_galois,
-            tmp,
+        $crate::__private::poulpy_hal::oep::for_each_cnv_column(
+            cols,
+            (res_col, res.cols()),
+            (a_col, a.cols()),
+            (b_col, b_step, b.cols()),
+            |[res_col, a_col, b_col]| {
+                let tmp = apply_scratch::<Rg>(res.size(), scratch);
+                <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft_add::<Self, RayonTaskExecutor>(
+                    base_module(module),
+                    module,
+                    cnv_offset,
+                    res,
+                    res_col,
+                    a,
+                    a_col,
+                    b,
+                    b_col,
+                    b_galois,
+                    tmp,
+                );
+            },
         );
     }
 
@@ -1274,22 +1325,25 @@ where
 
     fn cnv_apply_dft_sum(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
-        terms: &[$crate::__private::poulpy_hal::layouts::CnvDftAccTerm<'_, Self, Rg>],
+        terms: &mut [$crate::__private::poulpy_hal::layouts::CnvDftAccTerm<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let tmp = apply_scratch::<Rg>(res.size(), scratch);
-        <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<Self, RayonTaskExecutor>(
-            base_module(module),
-            module,
-            cnv_offset,
-            res,
-            res_col,
-            terms,
-            tmp,
-        );
+        $crate::__private::poulpy_hal::oep::cnv_apply_dft_sum_each(cols, res, res_col, terms, scratch, |res, res_col, terms, scratch| {
+            let tmp = apply_scratch::<Rg>(res.size(), scratch);
+            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::cnv_apply_dft_sum::<Self, RayonTaskExecutor>(
+                base_module(module),
+                module,
+                cnv_offset,
+                res,
+                res_col,
+                terms,
+                tmp,
+            );
+        });
     }
 
     fn cnv_pairwise_apply_dft_tmp_bytes(
@@ -1378,6 +1432,7 @@ where
 
     fn vec_znx_big_normalize(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -1386,56 +1441,61 @@ where
         a: &$crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        witnesses: &mut [$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        // One shared check, with or without a witness, so that every backend refuses an invalid call alike before any write.
-        $crate::__private::poulpy_hal::oep::check_big_normalize::<Self, Rg>(
-            module,
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            a,
-            a_base2k,
-            a_col,
-            witness.as_ref(),
-            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
-            scratch,
-        );
-        match witness {
-            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
-                return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
+        $crate::__private::poulpy_hal::oep::vec_znx_big_normalize_each(
+            module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witnesses, scratch,
+            |res, res_col, a_col, witness, scratch| {
+                // One shared check, with or without a witness, so that every backend refuses an invalid call alike before any write.
+                $crate::__private::poulpy_hal::oep::check_big_normalize::<Self, Rg>(
+                    module,
                     res,
                     res_base2k,
                     res_k,
                     res_offset,
                     res_col,
-                    $crate::__private::poulpy_hal::layouts::RoundingCarry {
-                        quotient: carry.quotient,
-                        remainder: carry.remainder,
-                    },
+                    a,
+                    a_base2k,
+                    a_col,
+                    witness.as_ref(),
+                    <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+                    scratch,
+                );
+                match witness {
+                    Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Carry(carry)) => {
+                        return $crate::normalize::vec_znx_big_normalize_carry_par::<$base, Self, Rg>(
+                            res,
+                            res_base2k,
+                            res_k,
+                            res_offset,
+                            res_col,
+                            $crate::__private::poulpy_hal::layouts::RoundingCarry {
+                                quotient: carry.quotient,
+                                remainder: carry.remainder,
+                            },
+                            &base_big_ref(a),
+                            a_base2k,
+                            a_col,
+                        );
+                    }
+                    // The sum is the source.
+                    Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
+                        $crate::__private::poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
+                    }
+                    None => {}
+                }
+                $crate::normalize::vec_znx_big_normalize_par::<$base, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
                     &base_big_ref(a),
                     a_base2k,
                     a_col,
                 );
-            }
-            // The sum is the source.
-            Some($crate::__private::poulpy_hal::layouts::RoundingWitness::Sum(mut sum, sum_col)) => {
-                $crate::__private::poulpy_hal::oep::vec_znx_big_sum_witness_derived::<Self, Rg>(module, &mut sum, sum_col, a, a_col)
-            }
-            None => {}
-        }
-        $crate::normalize::vec_znx_big_normalize_par::<$base, Self, Rg>(
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            &base_big_ref(a),
-            a_base2k,
-            a_col,
+            },
         );
     }
 }
@@ -1449,6 +1509,7 @@ where
 {
     fn svp_ppol_prepare(
         module: &Module<Self>,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, Self, Rg>,
@@ -1456,15 +1517,17 @@ where
     ) {
         <$base as HalSvpImpl<Rg>>::svp_ppol_prepare(
             base_module(module),
+            cols,
             &mut base_svp_mut(res),
             res_col,
             &base_scalar_ref(a),
             a_col,
-        );
+        )
     }
 
     fn svp_ppol_copy(
         module: &Module<Self>,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
@@ -1472,11 +1535,12 @@ where
     ) {
         <$base as HalSvpImpl<Rg>>::svp_ppol_copy(
             base_module(module),
+            cols,
             &mut base_svp_mut(res),
             res_col,
             &base_svp_ref(a),
             a_col,
-        );
+        )
     }
 
     fn svp_apply_dft_tmp_bytes(module: &Module<Self>, b_size: usize) -> usize {
@@ -1486,6 +1550,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn svp_apply_dft(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
@@ -1497,6 +1562,7 @@ where
         let mut base_scratch = scratch.borrow().into_backend::<$base>();
         <$base as HalSvpImpl<Rg>>::svp_apply_dft(
             base_module(module),
+            cols,
             &mut base_dft_mut(res),
             res_col,
             &base_svp_ref(a),
@@ -1504,43 +1570,51 @@ where
             &base_znx_ref(b),
             b_col,
             &mut base_scratch,
-        );
+        )
     }
 
     fn svp_apply_dft_to_dft(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
+        a_step: usize,
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
         <$base as HalSvpImpl<Rg>>::svp_apply_dft_to_dft(
             base_module(module),
+            cols,
             &mut base_dft_mut(res),
             res_col,
             &base_svp_ref(a),
             a_col,
+            a_step,
             &base_dft_ref(b),
             b_col,
-        );
+        )
     }
 
     fn svp_apply_dft_to_dft_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
+        a_step: usize,
     ) {
         <$base as HalSvpImpl<Rg>>::svp_apply_dft_to_dft_assign(
             base_module(module),
+            cols,
             &mut base_dft_mut(res),
             res_col,
             &base_svp_ref(a),
             a_col,
-        );
+            a_step,
+        )
     }
 }
 unsafe impl<Rg: Ring> HalVecZnxDftImpl<Rg> for $rayon
@@ -1572,6 +1646,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
+        cols: usize,
         res: &mut $crate::__private::poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -1580,70 +1655,87 @@ where
         a: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         a_col: usize,
         a_base2k: usize,
-        addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
-        witness: Option<$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>>,
+        addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, std::ops::Range<usize>)>,
+        witnesses: &mut [$crate::__private::poulpy_hal::layouts::RoundingWitness<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::__private::poulpy_hal::oep::check_idft_normalize::<Self, Rg>(
-            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness.as_ref(),
-            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
-            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes, scratch,
-        );
-        let n = a.n();
-        let cols = a.cols();
-        let size = a.size();
-        let per_worker = <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_tmp_words(n);
-        let arena = scratch.borrow();
-        let workers = $crate::workers_within(
-            size.clamp(1, <Self as $crate::__private::poulpy_hal::execution::ScratchWorkers>::IDFT),
-            per_worker * size_of::<u64>(),
-            arena.available(),
-        );
-        let (worker_tmp, _) = $crate::take_scratch::<Self, u64>(arena, workers * per_worker);
+        $crate::__private::poulpy_hal::oep::vec_znx_idft_normalize_each(
+            module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witnesses, scratch,
+            |res, res_col, a, a_col, addend, witness, scratch| {
+                $crate::__private::poulpy_hal::oep::check_idft_normalize::<Self, Rg>(
+                    module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness.as_ref(),
+                    <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+                    <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes, scratch,
+                );
+                let n = a.n();
+                let cols = a.cols();
+                let size = a.size();
+                let per_worker = <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_tmp_words(n);
+                let arena = scratch.borrow();
+                let workers = $crate::workers_within(
+                    size.clamp(1, <Self as $crate::__private::poulpy_hal::execution::ScratchWorkers>::IDFT),
+                    per_worker * size_of::<u64>(),
+                    arena.available(),
+                );
+                let (worker_tmp, _) = $crate::take_scratch::<Self, u64>(arena, workers * per_worker);
 
-        // Each limb is replaced by its coefficients: the planes move to the worker's buffer during the transform.
-        let base = base_module(module);
-        let data = SendPtr::new(cast_slice_mut::<_, u32>(a.raw_mut()).as_mut_ptr());
-        RayonTaskExecutor::for_each_chunked(size, worker_tmp, per_worker, |tmp, limb| {
-            // Tasks take distinct limbs.
-            let slot = unsafe { std::slice::from_raw_parts_mut(data.get().add(4 * n * (limb * cols + a_col)), 4 * n) };
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_limb_compact::<RayonTaskExecutor>(base, n, slot, tmp);
-        });
-
-        if let Some((add, add_col)) = addend {
-            let big: &mut [i128] = cast_slice_mut(a.raw_mut());
-            big.par_chunks_mut(n * cols)
-                .take(size.min(add.size()))
-                .enumerate()
-                .for_each(|(limb, group)| {
-                    <$base as I128BigOps>::i128_add_small_assign(
-                        &mut group[n * a_col..][..n],
-                        add.at(add_col, limb),
-                    );
+                // Each limb is replaced by its coefficients: the planes move to the worker's buffer during the transform.
+                let base = base_module(module);
+                let data = SendPtr::new(cast_slice_mut::<_, u32>(a.raw_mut()).as_mut_ptr());
+                RayonTaskExecutor::for_each_chunked(size, worker_tmp, per_worker, |tmp, limb| {
+                    // Tasks take distinct limbs.
+                    let slot = unsafe { std::slice::from_raw_parts_mut(data.get().add(4 * n * (limb * cols + a_col)), 4 * n) };
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_limb_compact::<RayonTaskExecutor>(base, n, slot, tmp);
                 });
-        }
-        let a_shape = a.shape();
-        if let Some(witness) = witness {
-            let big: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
-            return Self::vec_znx_big_normalize(
-                module, res, res_base2k, res_k, res_offset, res_col, &big, a_base2k, a_col, Some(witness), scratch,
-            );
-        }
-        let big_ref: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, $base, Rg> =
-            VecZnxBig::from_shape(&**a.data(), a_shape);
-        $crate::normalize::vec_znx_big_normalize_par::<$base, Self, Rg>(
-            res,
-            res_base2k,
-            res_k,
-            res_offset,
-            res_col,
-            &big_ref,
-            a_base2k,
-            a_col,
+
+                if let Some((add, add_col)) = addend {
+                    let big: &mut [i128] = cast_slice_mut(a.raw_mut());
+                    big.par_chunks_mut(n * cols)
+                        .take(size.min(add.size()))
+                        .enumerate()
+                        .for_each(|(limb, group)| {
+                            <$base as I128BigOps>::i128_add_small_assign(
+                                &mut group[n * a_col..][..n],
+                                add.at(add_col, limb),
+                            );
+                        });
+                }
+                let a_shape = a.shape();
+                if let Some(witness) = witness {
+                    let big: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a_shape);
+                    return Self::vec_znx_big_normalize(
+                        module,
+                        1,
+                        res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        res_col,
+                        &big,
+                        a_base2k,
+                        a_col,
+                        &mut [witness],
+                        scratch,
+                    );
+                }
+                let big_ref: $crate::__private::poulpy_hal::layouts::VecZnxBigBackendRef<'_, $base, Rg> =
+                    VecZnxBig::from_shape(&**a.data(), a_shape);
+                $crate::normalize::vec_znx_big_normalize_par::<$base, Self, Rg>(
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &big_ref,
+                    a_base2k,
+                    a_col,
+                );
+            },
         );
     }
     fn vec_znx_dft_apply(
         module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1651,37 +1743,44 @@ where
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        $crate::ntt4x30::check_packed_operand(res.n(), res, res_col);
-        $crate::ntt4x30::check_packed_operand(res.n(), a, a_col);
-        $crate::__private::poulpy_hal::layouts::assert_dense(a, "vec_znx_dft_apply");
-        assert!(step >= 1, "vec_znx_dft_apply: step must be >= 1");
-        if !parallel_limb_tasks(res.size()) {
-            return <$base as HalVecZnxDftImpl<Rg>>::vec_znx_dft_apply(
-                base_module(module),
-                step,
-                offset,
-                &mut base_dft_mut(res),
-                res_col,
-                &base_znx_ref(a),
-                a_col,
-            );
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                $crate::ntt4x30::check_packed_operand(res.n(), res, res_col);
+                $crate::ntt4x30::check_packed_operand(res.n(), a, a_col);
+                $crate::__private::poulpy_hal::layouts::assert_dense(a, "vec_znx_dft_apply");
+                assert!(step >= 1, "vec_znx_dft_apply: step must be >= 1");
+                if !parallel_limb_tasks(res.size()) {
+                    return <$base as HalVecZnxDftImpl<Rg>>::vec_znx_dft_apply(
+                        base_module(module),
+                        1,
+                        step,
+                        offset,
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_znx_ref(a),
+                        a_col,
+                    );
+                }
 
-        $crate::__private::poulpy_hal::layouts::check_degree::<$base>(module.n(), res.n());
-        let n = res.n();
-        let cols = res.cols();
-        let a_size = a.size();
-        let base = base_module(module);
-        let data: &mut [u32] = cast_slice_mut(res.raw_mut());
-        data.par_chunks_mut(4 * n * cols).enumerate().for_each(|(limb, group)| {
-            let src_limb = offset + limb * step;
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::dft_limb::<RayonTaskExecutor>(
-                base,
-                n,
-                &mut group[4 * n * res_col..][..4 * n],
-                (src_limb < a_size).then(|| a.at(a_col, src_limb)),
-            );
-        });
+                $crate::__private::poulpy_hal::layouts::check_degree::<$base>(module.n(), res.n());
+                let n = res.n();
+                let cols = res.cols();
+                let a_size = a.size();
+                let base = base_module(module);
+                let data: &mut [u32] = cast_slice_mut(res.raw_mut());
+                data.par_chunks_mut(4 * n * cols).enumerate().for_each(|(limb, group)| {
+                    let src_limb = offset + limb * step;
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::dft_limb::<RayonTaskExecutor>(
+                        base,
+                        n,
+                        &mut group[4 * n * res_col..][..4 * n],
+                        (src_limb < a_size).then(|| a.at(a_col, src_limb)),
+                    );
+                });
+            },
+        );
     }
 
     fn vec_znx_idft_apply_tmp_bytes(module: &Module<Self>) -> usize {
@@ -1694,55 +1793,64 @@ where
 
     fn vec_znx_idft_apply(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        $crate::ntt4x30::check_packed_operand(res.n(), res, res_col);
-        $crate::ntt4x30::check_packed_operand(res.n(), a, a_col);
-        if !parallel_limb_tasks(res.size()) {
-            let mut base_scratch = scratch.borrow().into_backend::<$base>();
-            return <$base as HalVecZnxDftImpl<Rg>>::vec_znx_idft_apply(
-                base_module(module),
-                &mut base_big_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-                &mut base_scratch,
-            );
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                $crate::ntt4x30::check_packed_operand(res.n(), res, res_col);
+                $crate::ntt4x30::check_packed_operand(res.n(), a, a_col);
+                if !parallel_limb_tasks(res.size()) {
+                    let mut base_scratch = scratch.borrow().into_backend::<$base>();
+                    return <$base as HalVecZnxDftImpl<Rg>>::vec_znx_idft_apply(
+                        base_module(module),
+                        1,
+                        &mut base_big_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                        &mut base_scratch,
+                    );
+                }
 
-        $crate::__private::poulpy_hal::layouts::check_degree::<$base>(module.n(), res.n());
-        let n = res.n();
-        let res_cols = res.cols();
-        let a_cols = a.cols();
-        let size = res.size();
-        let min_size = size.min(a.size());
-        let a_data: &[u32] = cast_slice(a.raw());
-        let per_worker = <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_tmp_words(n);
-        let workers = $crate::workers_within(
-            size.min(<Self as $crate::__private::poulpy_hal::execution::ScratchWorkers>::IDFT),
-            per_worker * size_of::<u64>(),
-            scratch.available(),
+                $crate::__private::poulpy_hal::layouts::check_degree::<$base>(module.n(), res.n());
+                let n = res.n();
+                let res_cols = res.cols();
+                let a_cols = a.cols();
+                let size = res.size();
+                let min_size = size.min(a.size());
+                let a_data: &[u32] = cast_slice(a.raw());
+                let per_worker = <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_tmp_words(n);
+                let workers = $crate::workers_within(
+                    size.min(<Self as $crate::__private::poulpy_hal::execution::ScratchWorkers>::IDFT),
+                    per_worker * size_of::<u64>(),
+                    scratch.available(),
+                );
+                let (worker_tmp, _) = $crate::take_scratch::<Self, u64>(scratch.borrow(), workers * per_worker);
+                let res_ptr = SendPtr::new(res.raw_mut().as_mut_ptr());
+                let module = base_module(module);
+                RayonTaskExecutor::for_each_chunked(size, worker_tmp, per_worker, |tmp, limb| {
+                    let dst = unsafe { std::slice::from_raw_parts_mut(res_ptr.get().add(n * (limb * res_cols + res_col)), n) };
+                    if limb < min_size {
+                        let src = &a_data[4 * n * (limb * a_cols + a_col)..][..4 * n];
+                        <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_limb::<RayonTaskExecutor>(module, n, dst, src, tmp);
+                    } else {
+                        dst.fill(0);
+                    }
+                });
+            },
         );
-        let (worker_tmp, _) = $crate::take_scratch::<Self, u64>(scratch.borrow(), workers * per_worker);
-        let res_ptr = SendPtr::new(res.raw_mut().as_mut_ptr());
-        let module = base_module(module);
-        RayonTaskExecutor::for_each_chunked(size, worker_tmp, per_worker, |tmp, limb| {
-            let dst = unsafe { std::slice::from_raw_parts_mut(res_ptr.get().add(n * (limb * res_cols + res_col)), n) };
-            if limb < min_size {
-                let src = &a_data[4 * n * (limb * a_cols + a_col)..][..4 * n];
-                <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::idft_limb::<RayonTaskExecutor>(module, n, dst, src, tmp);
-            } else {
-                dst.fill(0);
-            }
-        });
     }
 
     fn vec_znx_dft_add(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -1750,53 +1858,67 @@ where
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        if limb_tasks(res.n(), res.size()) {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add::<RayonTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-                &base_dft_ref(b),
-                b_col,
-            )
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add::<SerialTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-                &base_dft_ref(b),
-                b_col,
-            )
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                if limb_tasks(res.n(), res.size()) {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add::<RayonTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                        &base_dft_ref(b),
+                        b_col,
+                    )
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add::<SerialTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                        &base_dft_ref(b),
+                        b_col,
+                    )
+                }
+            },
+        );
     }
 
     fn vec_znx_dft_add_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        if limb_tasks(res.n(), res.size()) {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add_assign::<RayonTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add_assign::<SerialTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if limb_tasks(res.n(), res.size()) {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add_assign::<RayonTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_add_assign::<SerialTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                }
+            },
+        );
     }
 
     fn vec_znx_dft_sub(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -1804,77 +1926,98 @@ where
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        if limb_tasks(res.n(), res.size()) {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub::<RayonTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-                &base_dft_ref(b),
-                b_col,
-            )
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub::<SerialTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-                &base_dft_ref(b),
-                b_col,
-            )
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                if limb_tasks(res.n(), res.size()) {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub::<RayonTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                        &base_dft_ref(b),
+                        b_col,
+                    )
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub::<SerialTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                        &base_dft_ref(b),
+                        b_col,
+                    )
+                }
+            },
+        );
     }
 
     fn vec_znx_dft_sub_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        if limb_tasks(res.n(), res.size()) {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_assign::<RayonTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_assign::<SerialTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if limb_tasks(res.n(), res.size()) {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_assign::<RayonTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_assign::<SerialTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                }
+            },
+        );
     }
 
     fn vec_znx_dft_sub_negate_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        if limb_tasks(res.n(), res.size()) {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_negate_assign::<RayonTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_negate_assign::<SerialTaskExecutor>(
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if limb_tasks(res.n(), res.size()) {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_negate_assign::<RayonTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_sub_negate_assign::<SerialTaskExecutor>(
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                }
+            },
+        );
     }
 
     fn vec_znx_dft_copy(
         _module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1882,29 +2025,35 @@ where
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        if limb_tasks(res.n(), res.size()) {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_copy::<RayonTaskExecutor>(
-                step,
-                offset,
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_copy::<SerialTaskExecutor>(
-                step,
-                offset,
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            )
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if limb_tasks(res.n(), res.size()) {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_copy::<RayonTaskExecutor>(
+                        step,
+                        offset,
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_copy::<SerialTaskExecutor>(
+                        step,
+                        offset,
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    )
+                }
+            },
+        );
     }
 
-    fn vec_znx_dft_zero(module: &Module<Self>, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
-        <$base as HalVecZnxDftImpl<Rg>>::vec_znx_dft_zero(base_module(module), &mut base_dft_mut(res), res_col)
+    fn vec_znx_dft_zero(module: &Module<Self>, cols: usize, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
+        <$base as HalVecZnxDftImpl<Rg>>::vec_znx_dft_zero(base_module(module), cols, &mut base_dft_mut(res), res_col)
     }
 
     type AutomorphismPlan = <$base as HalVecZnxDftImpl<Rg>>::AutomorphismPlan;
@@ -1915,13 +2064,22 @@ where
 
     fn vec_znx_dft_automorphism_with_plan(
         _module: &Module<Self>,
+        cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        <$base as HalVecZnxDftImpl<Rg>>::vec_znx_dft_automorphism_with_plan(base_module(_module), plan, &mut base_dft_mut(res), res_col, &base_dft_ref(a), a_col);
+        <$base as HalVecZnxDftImpl<Rg>>::vec_znx_dft_automorphism_with_plan(
+            base_module(_module),
+            cols,
+            plan,
+            &mut base_dft_mut(res),
+            res_col,
+            &base_dft_ref(a),
+            a_col,
+        )
     }
 
     fn vec_znx_dft_automorphism_add_with_plan_tmp_bytes(_module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -1931,6 +2089,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_automorphism_add_with_plan(
         _module: &Module<Self>,
+        cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1939,23 +2098,29 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        if RayonTaskExecutor::should_serialize_inner() {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_automorphism_add::<SerialTaskExecutor>(
-                plan,
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            );
-        } else {
-            <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_automorphism_add::<RayonTaskExecutor>(
-                plan,
-                &mut base_dft_mut(res),
-                res_col,
-                &base_dft_ref(a),
-                a_col,
-            );
-        }
+        $crate::__private::poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+            |[res_col, a_col]| {
+                if RayonTaskExecutor::should_serialize_inner() {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_automorphism_add::<SerialTaskExecutor>(
+                        plan,
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    );
+                } else {
+                    <$base as $crate::ntt4x30::PackedNtt4x30Base<Rg>>::vec_znx_dft_automorphism_add::<RayonTaskExecutor>(
+                        plan,
+                        &mut base_dft_mut(res),
+                        res_col,
+                        &base_dft_ref(a),
+                        a_col,
+                    );
+                }
+            },
+        );
     }
 }
 
@@ -2002,7 +2167,7 @@ mod ntt4x30_rayon_tests {
                     let mut dft = base.vec_znx_dft_alloc::<$ring>(n, cols, size);
                     for col in 0..cols {
                         let coeffs = vec_znx_backend_ref::<$base, $ring>(&coeffs);
-                        base.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), col, &coeffs, col);
+                        base.vec_znx_dft_apply(1, 1, 0, &mut dft.to_backend_mut(), col, &coeffs, col);
                     }
                     dft
                 };
@@ -2034,42 +2199,21 @@ mod ntt4x30_rayon_tests {
                     }};
                 }
 
-                check!("vec_znx_dft_add", |m, res, x, y, col| m.vec_znx_dft_add(
-                    &mut res.to_backend_mut(),
-                    col,
-                    &x.to_backend_ref(),
-                    col,
-                    &y.to_backend_ref(),
-                    col
-                ));
+                check!("vec_znx_dft_add", |m, res, x, y, col| m.vec_znx_dft_add(1, &mut res.to_backend_mut(), col, &x.to_backend_ref(), col, &y.to_backend_ref(), col));
                 check!("vec_znx_dft_add_assign", |m, res, x, _y, col| m
-                    .vec_znx_dft_add_assign(&mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
-                check!("vec_znx_dft_sub", |m, res, x, y, col| m.vec_znx_dft_sub(
-                    &mut res.to_backend_mut(),
-                    col,
-                    &x.to_backend_ref(),
-                    col,
-                    &y.to_backend_ref(),
-                    col
-                ));
+                    .vec_znx_dft_add_assign(1, &mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
+                check!("vec_znx_dft_sub", |m, res, x, y, col| m.vec_znx_dft_sub(1, &mut res.to_backend_mut(), col, &x.to_backend_ref(), col, &y.to_backend_ref(), col));
                 check!("vec_znx_dft_sub_assign", |m, res, x, _y, col| m
-                    .vec_znx_dft_sub_assign(&mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
+                    .vec_znx_dft_sub_assign(1, &mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
                 check!("vec_znx_dft_sub_negate_assign", |m, res, x, _y, col| m
-                    .vec_znx_dft_sub_negate_assign(&mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
-                check!("vec_znx_dft_copy", |m, res, x, _y, col| m.vec_znx_dft_copy(
-                    2,
-                    1,
-                    &mut res.to_backend_mut(),
-                    col,
-                    &x.to_backend_ref(),
-                    col
-                ));
+                    .vec_znx_dft_sub_negate_assign(1, &mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
+                check!("vec_znx_dft_copy", |m, res, x, _y, col| m.vec_znx_dft_copy(1, 2, 1, &mut res.to_backend_mut(), col, &x.to_backend_ref(), col));
                 check!("vec_znx_dft_automorphism_add_with_plan", |m, res, x, _y, col| {
                     let plan = VecZnxDftAutomorphismPlan::<_, $ring>::vec_znx_dft_automorphism_plan(m, n, 5);
                     let bytes = m.vec_znx_dft_automorphism_add_with_plan_tmp_bytes(res.size(), x.size());
                     let mut scratch = ScratchOwned::alloc(bytes);
                     let (res, x) = (&mut res.to_backend_mut(), &x.to_backend_ref());
-                    m.vec_znx_dft_automorphism_add_with_plan(&plan, res, col, x, col, &mut scratch.arena())
+                    m.vec_znx_dft_automorphism_add_with_plan(1, &plan, res, col, x, col, &mut scratch.arena())
                 });
             }};
         }

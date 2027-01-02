@@ -1,13 +1,14 @@
 use poulpy_core::{
-    GLWEAdd, GLWEFill, GLWEMulPlain, GLWENormalize, GLWESub,
+    GLWEAdd, GLWEFill, GLWEMulPlain, GLWENormalize, GLWEShift, GLWESub,
     layouts::{
-        Base2K, Degree, GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, ModuleCoreAlloc, Rank, TorusPrecision,
+        Base2K, Degree, GLWE, GLWEAlloc, GLWELayout, GLWEPlaintext, GLWEPlaintextAlloc, LWEInfos, ModuleCoreAlloc, Rank,
+        TorusPrecision,
     },
 };
 use poulpy_hal::api::ModuleSynchronize;
 use poulpy_hal::{
     api::{ModuleNew, ScratchOwnedAlloc, ScratchOwnedBorrow},
-    layouts::{Backend, Module, ScratchOwned},
+    layouts::{Backend, Module, ScratchArena, ScratchOwned},
     source::Source,
 };
 
@@ -173,6 +174,106 @@ where
         module.glwe_normalize_assign(&mut res, &mut scratch.borrow());
         module.synchronize();
         black_box(());
+    });
+}
+
+/// Times `shift` by one bit less than a limb, from a second ciphertext or in place.
+#[allow(clippy::type_complexity)]
+fn bench_shift<BE: Backend<ZnxWord = i64>, M: Measurement>(
+    bencher: &mut Bencher<'_, M>,
+    cp: &CoreParams,
+    shift: impl Fn(&Module<BE>, &mut GLWE<BE::OwnedBuf, i64>, &GLWE<BE::OwnedBuf, i64>, usize, &mut ScratchArena<'_, BE>),
+) where
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEShift<BE>
+        + GLWEFill<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    let infos = glwe_layout(cp);
+    let module: Module<BE> = Module::<BE>::new(cp.n as u64);
+    let mut source: Source = module.source([0u8; 32]);
+
+    let mut res: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
+    let mut a: GLWE<BE::OwnedBuf, i64> = module.glwe_alloc_from_infos(&infos);
+    module.glwe_fill_from_source(&mut res, &mut source);
+    module.glwe_fill_from_source(&mut a, &mut source);
+    let k = cp.base2k as usize - 1;
+    let mut scratch: ScratchOwned<BE> = ScratchOwned::alloc(module.glwe_shift_tmp_bytes(res.max_size()));
+
+    bencher.iter(|| {
+        shift(&module, &mut res, &a, k, &mut scratch.borrow());
+        module.synchronize();
+        black_box(());
+    });
+}
+
+pub fn runner_glwe_lsh<BE: Backend<ZnxWord = i64>, M: Measurement>(bencher: &mut Bencher<'_, M>, cp: &CoreParams)
+where
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEShift<BE>
+        + GLWEFill<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_shift::<BE, M>(bencher, cp, |module, res, a, k, scratch| module.glwe_lsh(res, a, k, scratch));
+}
+
+pub fn runner_glwe_lsh_add<BE: Backend<ZnxWord = i64>, M: Measurement>(bencher: &mut Bencher<'_, M>, cp: &CoreParams)
+where
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEShift<BE>
+        + GLWEFill<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_shift::<BE, M>(bencher, cp, |module, res, a, k, scratch| {
+        module.glwe_lsh_add(res, a, k, scratch)
+    });
+}
+
+pub fn runner_glwe_lsh_sub<BE: Backend<ZnxWord = i64>, M: Measurement>(bencher: &mut Bencher<'_, M>, cp: &CoreParams)
+where
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEShift<BE>
+        + GLWEFill<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_shift::<BE, M>(bencher, cp, |module, res, a, k, scratch| {
+        module.glwe_lsh_sub(res, a, k, scratch)
+    });
+}
+
+pub fn runner_glwe_lsh_assign<BE: Backend<ZnxWord = i64>, M: Measurement>(bencher: &mut Bencher<'_, M>, cp: &CoreParams)
+where
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEShift<BE>
+        + GLWEFill<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_shift::<BE, M>(bencher, cp, |module, res, _, k, scratch| {
+        module.glwe_lsh_assign(res, k, scratch)
+    });
+}
+
+pub fn runner_glwe_rsh_assign<BE: Backend<ZnxWord = i64>, M: Measurement>(bencher: &mut Bencher<'_, M>, cp: &CoreParams)
+where
+    Module<BE>: ModuleNew<BE>
+        + ModuleSynchronize<BE>
+        + GLWEShift<BE>
+        + GLWEFill<BE>
+        + ModuleCoreAlloc<OwnedBuf = BE::OwnedBuf, ZnxWord = i64>,
+    ScratchOwned<BE>: ScratchOwnedAlloc<BE> + ScratchOwnedBorrow<BE>,
+{
+    bench_shift::<BE, M>(bencher, cp, |module, res, _, k, scratch| {
+        module.glwe_rsh_assign(k, res, scratch)
     });
 }
 

@@ -94,19 +94,24 @@ where
                 .borrow()
                 .take_scalar_znx_scratch(res.n().as_usize(), sk_in.rank().into());
             let sk_in_backend_vec = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(sk_in.data());
-            for i in 0..sk_in.rank().into() {
-                let mut sk_in_lifted_backend_vec = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(&mut sk_in_lifted);
-                self.vec_znx_switch_ring(&mut sk_in_lifted_backend_vec, i, &sk_in_backend_vec, i);
-            }
+            self.vec_znx_switch_ring(
+                sk_in.rank().into(),
+                &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(&mut sk_in_lifted),
+                0,
+                &sk_in_backend_vec,
+                0,
+            );
 
             let (mut sk_out_lifted, scratch_2) = scratch_1.take_glwe_secret_scratch(res.n().as_usize().into(), sk_out_ref.rank());
             sk_out_lifted.dist = *sk_out.dist();
             let sk_out_backend_vec = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(sk_out_ref.data());
-            for i in 0..sk_out_ref.rank().into() {
-                let mut sk_out_lifted_backend_vec =
-                    scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(sk_out_lifted.data_mut());
-                self.vec_znx_switch_ring(&mut sk_out_lifted_backend_vec, i, &sk_out_backend_vec, i);
-            }
+            self.vec_znx_switch_ring(
+                sk_out_ref.rank().into(),
+                &mut scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(sk_out_lifted.data_mut()),
+                0,
+                &sk_out_backend_vec,
+                0,
+            );
 
             let (mut sk_out_prepared, scratch_3) = scratch_2.take_glwe_secret_prepared_scratch(res.n(), sk_out_ref.rank());
             self.glwe_secret_prepare(&mut sk_out_prepared, &sk_out_lifted);

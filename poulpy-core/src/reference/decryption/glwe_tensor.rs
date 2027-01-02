@@ -33,8 +33,9 @@ where
     operand_degree(module.n(), &[infos.n()]);
 
     let rank: usize = infos.rank().into();
-    let lvl_0: usize = module.glwe_secret_prepared_bytes_of((crate::layouts::pairs(rank) + rank).into());
-    let lvl_1: usize = glwe_decrypt_body_tmp_bytes::<M, _>(module, infos);
+    let grouped: usize = crate::layouts::pairs(rank) + rank;
+    let lvl_0: usize = module.glwe_secret_prepared_bytes_of(grouped.into());
+    let lvl_1: usize = glwe_decrypt_body_tmp_bytes::<M, _>(module, infos, grouped);
 
     lvl_0 + lvl_1
 }
@@ -92,13 +93,15 @@ pub fn glwe_tensor_decrypt_reference<M, BE: Backend, R: Data, P: Data, S0: Data,
             let sk_backend = sk.to_backend_ref();
             let sk_tensor_backend = sk_tensor.to_backend_ref();
 
-            for i in 0..rank {
-                module.svp_ppol_copy(&mut grouped_backend.data, i, &sk_backend.data, i);
-            }
+            module.svp_ppol_copy(rank, &mut grouped_backend.data, 0, &sk_backend.data, 0);
 
-            for i in 0..(grouped_backend.rank().as_usize() - rank) {
-                module.svp_ppol_copy(&mut grouped_backend.data, i + rank, &sk_tensor_backend.data, i);
-            }
+            module.svp_ppol_copy(
+                grouped_backend.rank().as_usize() - rank,
+                &mut grouped_backend.data,
+                rank,
+                &sk_tensor_backend.data,
+                0,
+            );
         }
 
         let res_backend = res.to_backend_ref();

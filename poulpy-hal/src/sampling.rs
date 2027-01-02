@@ -3,7 +3,7 @@ use std::io::{Error, ErrorKind, Read, Result, Write};
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 use dashu_int::{UBig, ops::BitTest};
 
-use crate::layouts::VecZnxInfos;
+use crate::{layouts::VecZnxInfos, oep::columns_in_range};
 
 /// Describes the probability distribution the *base* secret was sampled
 /// from.
@@ -103,12 +103,15 @@ impl Distribution {
         }
     }
 
-    /// Refuses, before any write, a draw into column `res_col` of `res` that the secret laws do not define, in this
-    /// order: a column outside `res`, then a distribution without a law (`NONE`, `ENCAPSULATED`), a probability that
+    /// Refuses, before any write, a draw into the `cols` columns of `res` from `res_col` on that the secret laws do not
+    /// define, in this order: a column outside `res`, then a distribution without a law (`NONE`, `ENCAPSULATED`), a probability that
     /// is not in `[0, 1]`, a fixed weight above the degree of `res`, or a block size that is zero or does not divide
     /// that degree. Every implementation of `scalar_znx_fill_distribution` calls it first.
-    pub fn check_fill(self, res: &impl VecZnxInfos, res_col: usize) {
-        assert!(res_col < res.cols(), "scalar_znx_fill_distribution: column out of range");
+    pub fn check_fill(self, cols: usize, res: &impl VecZnxInfos, res_col: usize) {
+        assert!(
+            columns_in_range(cols, (res_col, 1, res.cols())),
+            "scalar_znx_fill_distribution: column out of range"
+        );
         let n = res.n();
         match self {
             Self::TernaryFixed(hw) | Self::BinaryFixed(hw) => {
@@ -261,12 +264,12 @@ impl Noise {
         }
     }
 
-    /// Refuses, before any write, an addition into column `res_col` of `res` that the noise laws do not define, in
-    /// this order: a degree of `res` that is not a power of two at most `module_n`, the module's degree, an invalid
+    /// Refuses, before any write, an addition into the `cols` columns of `res` from `res_col` on that the noise laws do
+    /// not define, in this order: a degree of `res` that is not a power of two at most `module_n`, the module's degree, an invalid
     /// law ([`Self::validate`]), a radix `base2k` outside `1..=63`, a zero precision `k`, a precision past the limbs
     /// of `res`, and a column outside `res`. Every implementation of `vec_znx_add_noise` and `vec_znx_big_add_noise`
     /// calls it first.
-    pub fn check_add(self, module_n: usize, base2k: usize, k: usize, res: &impl VecZnxInfos, res_col: usize) {
+    pub fn check_add(self, module_n: usize, cols: usize, base2k: usize, k: usize, res: &impl VecZnxInfos, res_col: usize) {
         let n = res.n();
         assert!(n.is_power_of_two() && n <= module_n, "noise degree outside module");
         self.validate();
@@ -276,7 +279,10 @@ impl Noise {
             k.div_ceil(base2k) <= res.size(),
             "noise precision exceeds destination allocation"
         );
-        assert!(res_col < res.cols(), "noise column exceeds destination allocation");
+        assert!(
+            columns_in_range(cols, (res_col, 1, res.cols())),
+            "noise column exceeds destination allocation"
+        );
     }
 
     /// `sigma` as the exact fraction `numerator / denominator` in lowest terms,
@@ -341,18 +347,21 @@ pub fn valid_uniform_precision(base2k: usize, k: usize) -> bool {
     UNIFORM_RADIX.contains(&base2k) && k > 0
 }
 
-/// Refuses, before any write and before `source` is read, a call `vec_znx_fill_uniform_source(base2k, k, res, res_col,
-/// source)` outside its domain, in this order: a radix `base2k` outside `1..=62`, a zero precision `k`, a precision
+/// Refuses, before any write and before `source` is read, a call `vec_znx_fill_uniform_source(cols, base2k, k, res,
+/// res_col, source)` outside its domain, in this order: a radix `base2k` outside `1..=62`, a zero precision `k`, a precision
 /// past the limbs of `res`, and a column outside `res`. Every implementation of `vec_znx_fill_uniform_source` calls it
 /// first.
-pub fn check_fill_uniform(base2k: usize, k: usize, res: &impl VecZnxInfos, res_col: usize) {
+pub fn check_fill_uniform(cols: usize, base2k: usize, k: usize, res: &impl VecZnxInfos, res_col: usize) {
     assert!(UNIFORM_RADIX.contains(&base2k), "uniform fill radix must be in 1..=62");
     assert!(k > 0, "uniform fill precision must be positive");
     assert!(
         k.div_ceil(base2k) <= res.size(),
         "uniform fill precision exceeds destination allocation"
     );
-    assert!(res_col < res.cols(), "uniform fill column exceeds destination allocation");
+    assert!(
+        columns_in_range(cols, (res_col, 1, res.cols())),
+        "uniform fill column exceeds destination allocation"
+    );
 }
 
 #[cfg(test)]

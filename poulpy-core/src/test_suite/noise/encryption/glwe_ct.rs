@@ -66,6 +66,7 @@ pub fn test_glwe_encrypt_sk_with_mask<BE: crate::test_suite::noise::TestBackend<
             k: (base2k * 2 + 1).into(),
         });
         module.vec_znx_fill_uniform_source(
+            1,
             base2k,
             pt.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -165,6 +166,7 @@ where
         module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
         module.vec_znx_fill_uniform_source(
+            1,
             base2k,
             pt_want.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
@@ -265,6 +267,7 @@ pub fn test_glwe_compressed_encrypt_sk<BE: crate::test_suite::noise::TestBackend
         module.glwe_secret_prepare(&mut sk_prepared, &sk);
 
         module.vec_znx_fill_uniform_source(
+            1,
             base2k,
             pt_want.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
@@ -444,12 +447,13 @@ pub fn test_glwe_encrypt_zero_sk<BE: crate::test_suite::noise::TestBackend<Rg>, 
         // precision. This detects placement above its least significant bit.
         let mut error_expected = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
         module.vec_znx_add_noise(
+            1,
             base2k,
             k_ct,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut error_expected.data),
             0,
             Noise::ENCRYPTION,
-            &module.source([1u8; 32]).new_private_seed(),
+            &mut module.source([1u8; 32]),
         );
         module.glwe_normalize_assign(&mut error_expected, &mut scratch.borrow());
         let mut error_actual = module.glwe_plaintext_alloc_from_infos(&glwe_infos);
@@ -523,6 +527,7 @@ where
 
     let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&infos);
     module.vec_znx_fill_uniform_source(
+        1,
         base2k,
         pt.k().as_usize(),
         &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -689,6 +694,7 @@ where
                     pk = restored;
 
                     module.vec_znx_fill_uniform_source(
+                        1,
                         base2k,
                         pt_want.k().as_usize(),
                         &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_want.data),
@@ -962,6 +968,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
 
             let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&pk_infos);
             module.vec_znx_fill_uniform_source(
+                1,
                 base2k,
                 pt.k().as_usize(),
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -985,12 +992,19 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
             let mut u_prepared = module.svp_ppol_alloc(n, rank, PrepareHint::Reuse);
             for l in 0..rank {
                 module.scalar_znx_fill_distribution(
+                    1,
                     &mut scalar_znx_backend_mut::<BE, Rg>(&mut u),
                     l,
                     *pk.dist(),
-                    &source_xu.new_private_seed(),
+                    &mut source_xu,
                 );
-                module.svp_ppol_prepare(&mut u_prepared.to_backend_mut(), l, &scalar_znx_backend_ref::<BE, Rg>(&u), l);
+                module.svp_ppol_prepare(
+                    1,
+                    &mut u_prepared.to_backend_mut(),
+                    l,
+                    &scalar_znx_backend_ref::<BE, Rg>(&u),
+                    l,
+                );
             }
 
             // Independent scalar products consume only the leading key limbs,
@@ -1006,26 +1020,36 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
             // product limbs, so its rounding tail must survive the addition.
             let mut big = module.vec_znx_big_alloc(n, 1, pk.size());
             for col in 0..rank + 1 {
-                module.vec_znx_dft_zero(&mut acc.to_backend_mut(), 0);
+                module.vec_znx_dft_zero(1, &mut acc.to_backend_mut(), 0);
                 for (l, key) in entries.iter().enumerate() {
                     module.svp_apply_dft_to_dft(
+                        1,
                         &mut prod.to_backend_mut(),
                         0,
                         &u_prepared.to_backend_ref(),
                         l,
+                        0,
                         &key.data.to_backend_ref(),
                         col,
                     );
-                    module.vec_znx_dft_add_assign(&mut acc.to_backend_mut(), 0, &prod.to_backend_ref(), 0);
+                    module.vec_znx_dft_add_assign(1, &mut acc.to_backend_mut(), 0, &prod.to_backend_ref(), 0);
                 }
-                module.vec_znx_idft_apply(&mut big.to_backend_mut(), 0, &acc.to_backend_ref(), 0, &mut scratch.borrow());
+                module.vec_znx_idft_apply(
+                    1,
+                    &mut big.to_backend_mut(),
+                    0,
+                    &acc.to_backend_ref(),
+                    0,
+                    &mut scratch.borrow(),
+                );
                 module.vec_znx_big_add_noise(
+                    1,
                     base2k,
                     sample_k,
                     &mut big.to_backend_mut(),
                     0,
                     Noise::ENCRYPTION,
-                    &source_xe.new_private_seed(),
+                    &mut source_xe,
                 );
                 if col == 0 {
                     if size < pk.size() {
@@ -1034,6 +1058,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                         // tail beyond the chosen product prefix. Losing that
                         // plaintext tail changes the encrypted coefficient.
                         module.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
                             base2k,
                             pk.k().as_usize(),
@@ -1042,7 +1067,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                             &big.to_backend_ref(),
                             base2k,
                             0,
-                            None,
+                            &mut [],
                             &mut scratch.borrow(),
                         );
                         for limb in 0..pt.size() {
@@ -1055,6 +1080,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                         module.glwe_normalize_assign(&mut pt, &mut scratch.borrow());
                     }
                     module.vec_znx_big_add_small_assign(
+                        1,
                         &mut big.to_backend_mut(),
                         0,
                         &vec_znx_backend_ref::<BE, Rg>(&pt.data),
@@ -1062,6 +1088,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     );
                 }
                 module.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut want.data),
                     base2k,
                     k,
@@ -1070,7 +1097,7 @@ pub fn test_glwe_encrypt_pk_replay<BE: crate::test_suite::noise::TestBackend<Rg>
                     &big.to_backend_ref(),
                     base2k,
                     0,
-                    None,
+                    &mut [],
                     &mut scratch.borrow(),
                 );
             }

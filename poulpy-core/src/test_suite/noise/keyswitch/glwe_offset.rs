@@ -167,6 +167,7 @@ pub fn test_glwe_keyswitch_row_offset<BE: crate::test_suite::noise::TestBackend<
 
         let mut pt_in: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&in_infos);
         module.vec_znx_fill_uniform_source(
+            1,
             pt_in.base2k().into(),
             pt_in.k().as_usize(),
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_in.data),
@@ -327,6 +328,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
             .map(|_| {
                 let mut pt: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord, Rg> = module.glwe_plaintext_alloc_from_infos(&in_infos);
                 module.vec_znx_fill_uniform_source(
+                    1,
                     base2k,
                     k_in,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut pt.data),
@@ -412,6 +414,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
         let mut bodies = module.vec_znx_alloc(n, 1, inputs[0].size());
         for input in &inputs {
             module.vec_znx_add_assign(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut bodies),
                 0,
                 &vec_znx_backend_ref::<BE, Rg>(&input.data),
@@ -425,6 +428,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
                 .max(module.vec_znx_idft_normalize_tmp_bytes(out_infos.size(), acc_size)),
         );
         module.vec_znx_normalize(
+            1,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut lowered),
             base2k,
             acc_size * base2k,
@@ -442,8 +446,9 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
             let mut have_data = vec_znx_backend_mut::<BE, Rg>(&mut have.data);
             let lowered_ref = vec_znx_backend_ref::<BE, Rg>(&lowered);
             for col in 0..rank_out + 1 {
-                let addend = (col == 0).then_some((&lowered_ref, 0));
+                let addend = (col == 0).then_some((&lowered_ref, 0..1));
                 module.vec_znx_idft_normalize(
+                    1,
                     &mut have_data,
                     base2k,
                     res_k,
@@ -453,7 +458,7 @@ pub fn test_glwe_keyswitch_dft_add<BE: crate::test_suite::noise::TestBackend<Rg>
                     col,
                     base2k,
                     addend,
-                    None,
+                    &mut [],
                     &mut finish.arena(),
                 );
             }

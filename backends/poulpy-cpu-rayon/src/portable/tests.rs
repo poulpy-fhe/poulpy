@@ -49,6 +49,26 @@ cross_backend_test_suite! {
     }
 }
 
+// The size crosses the parallel-work floors of the overrides that have them.
+backend_test_suite! {
+    mod columns_fft64,
+    backend = crate::FFT64PortableRayon,
+    params = TestParams { size: 1 << 14, base2k: 12, n: 8 },
+    tests = {
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
+    },
+    ring_free_tests = {
+        test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
+    }
+}
+
 backend_test_suite! {
     mod window_fft64,
     backend = crate::FFT64PortableRayon,
@@ -143,6 +163,26 @@ cross_backend_test_suite! {
         test_svp_apply_dft => poulpy_hal::test_suite::svp::test_svp_apply_dft,
         test_svp_apply_dft_to_dft => poulpy_hal::test_suite::svp::test_svp_apply_dft_to_dft,
         test_svp_apply_dft_to_dft_assign => poulpy_hal::test_suite::svp::test_svp_apply_dft_to_dft_assign,
+    }
+}
+
+// The size crosses the parallel-work floors of the overrides that have them.
+backend_test_suite! {
+    mod columns_ntt4x30,
+    backend = crate::NTT4x30PortableRayon,
+    params = TestParams { size: 1 << 14, base2k: 50, n: 8 },
+    tests = {
+        test_vec_znx_columns => poulpy_hal::test_suite::columns::test_vec_znx_columns,
+        test_scalar_znx_columns => poulpy_hal::test_suite::columns::test_scalar_znx_columns,
+        test_vec_znx_big_columns => poulpy_hal::test_suite::columns::test_vec_znx_big_columns,
+        test_vec_znx_dft_columns => poulpy_hal::test_suite::columns::test_vec_znx_dft_columns,
+        test_sampling_columns => poulpy_hal::test_suite::columns::test_sampling_columns,
+        test_svp_columns => poulpy_hal::test_suite::columns::test_svp_columns,
+        test_convolution_columns => poulpy_hal::test_suite::columns::test_convolution_columns,
+    },
+    ring_free_tests = {
+        test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
     }
 }
 
