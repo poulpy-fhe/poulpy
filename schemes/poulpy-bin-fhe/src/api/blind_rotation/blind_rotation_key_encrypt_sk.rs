@@ -1,4 +1,4 @@
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey};
+use crate::{bootstrapping::BlindRotationAlgo, layouts::BlindRotationKey};
 use poulpy_core::{
     GetDistribution,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},

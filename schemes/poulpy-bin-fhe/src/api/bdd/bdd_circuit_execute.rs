@@ -1,12 +1,15 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    circuits::{BitSize, GetBitCircuitInfo},
+    layouts::GetGGSWBit,
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::layouts::*;
 /// Backend-level BDD circuit evaluator.
 ///
 /// Evaluates a multi-output BDD circuit on a set of encrypted input bits,
 /// producing one GLWE ciphertext per output bit.  The circuit is represented as
-/// a sequence of [`Node`] entries arranged in BDD levels; each level is evaluated
-/// using [`GLWECmux`] gates.
+/// a sequence of [`Node`](crate::circuits::Node) entries arranged in BDD levels; each level is evaluated
+/// using [`GLWECmux`](crate::api::GLWECmux) gates.
 pub trait BDDCircuitExecute<BE: Backend> {
     #[allow(clippy::too_many_arguments)]
     /// Scratch bound for one worker of the selected execution body with one

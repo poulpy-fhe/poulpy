@@ -1,11 +1,12 @@
 #![allow(clippy::too_many_arguments)]
-use crate::{api::*, oep::*};
 use crate::{
-    blind_rotation::BlindRotationAlgo,
-    circuit_bootstrapping::{
+    api::*,
+    bootstrapping::BlindRotationAlgo,
+    layouts::{
         CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan,
         CircuitBootstrappingPlanLayout,
     },
+    oep::*,
 };
 use poulpy_core::{
     GetDistribution,

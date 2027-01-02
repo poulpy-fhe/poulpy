@@ -4,6 +4,10 @@
 //! of the low-level primitives provided by `poulpy-core` and `poulpy-hal`.
 //! This crate names no backend: pick one at the call site.
 //!
+//! Import operations from [`api`], ciphertexts and keys from [`layouts`], and algorithm
+//! markers from [`bootstrapping`]. [`encoding`] defines the packed word representation
+//! and [`circuits`] describes the binary decision diagrams used by integer operations.
+//!
 //! ## Overview
 //!
 //! This crate provides three layered building blocks for constructing
@@ -15,19 +19,22 @@
 //!   bootstrapping primitive used throughout the rest of the crate.
 //!
 //! - **Circuit bootstrapping** ([`circuit_bootstrapping`]): Conversion
-//!   of a GLWE ciphertext encrypting a small plaintext into a GGSW ciphertext,
+//!   of an LWE ciphertext encrypting a small plaintext into a GGSW ciphertext,
 //!   enabling subsequent homomorphic selection (CMux) operations on ciphertexts.
 //!   Circuit bootstrapping composes blind rotation, a trace/packing step, and a
 //!   GGLWE-to-GGSW key-switch.
 //!
 //! - **BDD arithmetic** ([`bdd_arithmetic`]): Word-level FHE arithmetic
-//!   on encrypted unsigned integers ([`bdd_arithmetic::FheUint`]) via
+//!   on encrypted unsigned integers ([`layouts::FheUint`]) via
 //!   statically compiled Binary Decision Diagram (BDD) circuits.  Operations
 //!   such as addition, subtraction, bitwise logic, and shifts over `u32` are
 //!   provided out of the box, evaluated bit-by-bit through GGSW-based CMux
 //!   gates.
-use poulpy_core::layouts::LWEInfos;
-use poulpy_hal::sampling::valid_uniform_precision;
+
+pub mod bootstrapping;
+pub mod circuits;
+pub mod encoding;
+pub mod layouts;
 
 pub mod bdd_arithmetic;
 pub mod blind_rotation;
@@ -39,10 +46,3 @@ mod delegates;
 pub mod oep;
 pub mod reference;
 pub use api::*;
-
-pub(crate) fn check_mask_precision(infos: &impl LWEInfos) {
-    assert!(
-        valid_uniform_precision(infos.base2k().as_usize(), infos.k().as_usize()),
-        "invalid uniform mask radix or precision"
-    );
-}

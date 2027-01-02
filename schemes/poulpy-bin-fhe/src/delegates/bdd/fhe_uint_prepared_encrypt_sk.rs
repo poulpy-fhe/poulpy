@@ -1,4 +1,8 @@
-use crate::bdd_arithmetic::*;
+use crate::{
+    api::FheUintPreparedEncryptSk,
+    encoding::{ToBits, UnsignedInteger},
+    layouts::FheUintPrepared,
+};
 use poulpy_core::layouts::*;
 use poulpy_hal::{layouts::*, source::Source};
 impl<T: UnsignedInteger + ToBits, BE: Backend<ZnxWord = i64>> FheUintPreparedEncryptSk<T, BE> for Module<BE>

@@ -1,6 +1,4 @@
-use crate::api::LookupTableFactory;
-use crate::blind_rotation::LookupTable;
-use crate::oep::LookupTableFactoryImpl;
+use crate::{api::LookupTableFactory, layouts::LookupTable, oep::LookupTableFactoryImpl};
 use poulpy_hal::layouts::Module;
 
 impl<BE: LookupTableFactoryImpl> LookupTableFactory<BE::OwnedBuf, BE::ZnxWord> for Module<BE> {

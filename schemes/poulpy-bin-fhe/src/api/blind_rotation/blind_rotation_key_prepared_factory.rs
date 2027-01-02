@@ -1,4 +1,7 @@
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared};
+use crate::{
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BlindRotationKey, BlindRotationKeyInfos, BlindRotationKeyPrepared},
+};
 use poulpy_core::{Distribution, api::GGSWPreparedFactory};
 use poulpy_hal::layouts::{Backend, ScratchArena};
 use std::marker::PhantomData;

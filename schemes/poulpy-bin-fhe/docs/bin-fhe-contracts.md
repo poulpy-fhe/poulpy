@@ -6,12 +6,12 @@ operands.
 
 ## Public API organization
 
-User-facing contracts have separate operation files under
-[`api/blind_rotation`](../src/api/blind_rotation.rs),
-[`api/circuit_bootstrapping`](../src/api/circuit_bootstrapping.rs), and
-[`api/bdd`](../src/api/bdd.rs), private modules whose traits `api` and the crate
-root re-export. Execution and its matching scratch queries share a trait.
-All public operation traits follow `API -> delegate -> OEP`, including
+Import layouts from [`layouts`](../src/layouts/mod.rs) and operations from [`api`](../src/api/mod.rs).
+The [blind rotation](../src/api/blind_rotation.rs), [circuit bootstrapping](../src/api/circuit_bootstrapping.rs),
+[selection](../src/api/selection.rs) and [BDD](../src/api/bdd.rs) families have matching delegate and OEP modules.
+[Integer arithmetic](../src/api/arithmetic.rs) selects a circuit and calls the corresponding BDD operation.
+The crate root re-exports the operation traits. Two-word arithmetic forwards its scratch queries to the BDD executor.
+Module operations follow `API -> delegate -> OEP`, including
 `LookupTableFactory`, whose delegate requires only its backend hook. LUT
 algorithms live in independently callable reference functions; a backend opts
 in with `impl_lookup_table_factory_reference_full!`, which the full
@@ -37,10 +37,10 @@ Every operation that uses caller workspace has a selected scratch query.
 | `BlindRotationKeyCompressedFactory` | Direct on the module, no OEP family | Compressed key lifecycle, byte counts, degree refusals and allocation on opaque storage. |
 | `CircuitBootstrappingExecute` | [`reference/circuit_bootstrapping.rs`](../src/reference/circuit_bootstrapping.rs); one-shot constant/exponent wrappers are derived | Constant/exponent outputs, prepared plans, repeated execution, differing radices and invalid shapes. |
 | `CircuitBootstrappingKeyEncryptSk`, `CircuitBootstrappingKeyPreparedFactory` | Same reference module | Shared raw key, independently prepared components and exact query-sized workspace. |
-| `GLWECmux`, `GLWECswap` | [`reference/bdd`](../src/reference/bdd/) | Assignment variants, differing precisions, output capacity and operand preservation. |
-| `GLWEBlindRotation`, `GGSWBlindRotation`, `GLWEBlindSelection`, `GLWEBlindRetrieval` | Same reference directory; same-layer wrappers in [`oep/derived/bdd`](../src/oep/derived/bdd/) | Rotation/selection variants, sparse branches and reusable retrieval state. |
+| `GLWECmux`, `GLWECswap` | [`reference/selection`](../src/reference/selection/) | Assignment variants, differing precisions, output capacity and operand preservation. |
+| `GLWEBlindRotation`, `GGSWBlindRotation`, `GLWEBlindSelection`, `GLWEBlindRetrieval` | Same reference directory; same-layer wrappers in [`oep/derived/selection`](../src/oep/derived/selection/) | Rotation/selection variants, sparse branches and reusable retrieval state. |
 | `GLWEBlindRetriever` | Stateful streaming helper composed from selected `GLWECmux`, `GLWECopy` and `GLWEZero` operations | Batch/incremental parity, borrowed selectors, empty/singleton streams, capacity limits, reuse and exact layout-dependent workspace. |
-| `BDDCircuitExecute`, `BDDCircuitExecute1WTo1W`, `BDDCircuitExecute2WTo1W` | Same directories | Single/multiple outputs, serial/parallel calls and worker counts. |
+| `BDDCircuitExecute`, `BDDCircuitExecute1WTo1W`, `BDDCircuitExecute2WTo1W` | [`reference/bdd`](../src/reference/bdd/) and [`oep/derived/bdd`](../src/oep/derived/bdd/) | Single/multiple outputs, serial/parallel calls and worker counts. |
 | `FheUintPrepare`, `FheUintPreparedEncryptSk`, `BDDKeyEncryptSk`, `BDDKeyPreparedFactory` | Same directories | Preparation and key lifecycle, including optional switching keys. |
 
 Layout accessors, serialization, plain container constructors, and generated
@@ -88,7 +88,7 @@ poulpy_bin_fhe::impl_glwe_blind_retrieval_derived_full!(MyBackend);
 ```
 
 Select the other required contracts through their individual macros in
-[`oep/bdd.rs`](../src/oep/bdd.rs). `impl_bdd_reference_full!` composes all of
+[`oep/bdd.rs`](../src/oep/bdd.rs) and [`oep/selection.rs`](../src/oep/selection.rs). `impl_bdd_reference_full!` composes all of
 these opt-ins; omit that aggregate when providing a custom BDD implementation.
 The integer-parameterized opt-ins still implement their contracts for every
 supported `UnsignedInteger` type, and key/preparation opt-ins take the algorithm

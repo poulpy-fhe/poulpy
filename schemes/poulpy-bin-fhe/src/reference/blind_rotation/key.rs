@@ -1,5 +1,9 @@
 #![allow(clippy::too_many_arguments)]
-use crate::oep::BlindRotationDeclare;
+use crate::{
+    bootstrapping::{BlindRotationAlgo, CGGI},
+    layouts::{BlindRotationKey, assert_blind_rotation_key_encrypt_sk},
+    oep::BlindRotationDeclare,
+};
 use poulpy_hal::{
     api::{ScratchArenaTakeScalarZnx, VecZnxSwitchRing},
     layouts::{
@@ -12,8 +16,6 @@ use poulpy_core::{
     GGSWEncryptSk, GetDistribution,
     layouts::{GGSWInfos, GLWEInfos, GLWESecretPreparedToBackendRef, LWEInfos, LWESecretToBackendRef},
 };
-
-use crate::blind_rotation::{BlindRotationAlgo, BlindRotationKey, CGGI, assert_blind_rotation_key_encrypt_sk};
 
 pub(super) fn project_secret<BE: Backend<ZnxWord = i64> + BlindRotationDeclare>(
     module: &Module<BE>,

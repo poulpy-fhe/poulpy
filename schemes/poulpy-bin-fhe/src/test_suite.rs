@@ -26,7 +26,7 @@ macro_rules! bin_fhe_backend_test_suite {
                 use ::poulpy_hal::{api::ModuleNew, layouts::Module};
 
                 use $crate::{
-                    blind_rotation::CGGI,
+                    bootstrapping::CGGI,
                     test_suite::blind_rotation::{
                         generic_blind_rotation::{test_blind_rotation, test_blind_rotation_extended_digits},
                         generic_lut::{test_lut_extended, test_lut_standard, test_lut_transfer_into_carries_scalars},
@@ -91,7 +91,7 @@ macro_rules! bin_fhe_backend_test_suite {
                 use ::poulpy_hal::{api::ModuleNew, layouts::Module};
 
                 use $crate::{
-                    blind_rotation::CGGI,
+                    bootstrapping::CGGI,
                     test_suite::circuit_bootstrapping::{
                         test_circuit_bootstrapping_key_encrypt_sk_rejects_secret_shape, test_circuit_bootstrapping_to_constant,
                         test_circuit_bootstrapping_to_exponent,
@@ -120,7 +120,7 @@ macro_rules! bin_fhe_backend_test_suite {
             mod bdd_arithmetic {
                 use ::std::sync::LazyLock;
 
-                use $crate::{blind_rotation::CGGI, test_suite::bdd_arithmetic as test_suite};
+                use $crate::{bootstrapping::CGGI, test_suite::bdd_arithmetic as test_suite};
 
                 static CTX: LazyLock<test_suite::TestContext<CGGI, $backend>> =
                     LazyLock::new(test_suite::TestContext::<CGGI, $backend>::new);

@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 use crate::{
-    blind_rotation::BlindRotationAlgo,
-    circuit_bootstrapping::{
+    bootstrapping::BlindRotationAlgo,
+    layouts::{
         CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyPrepared, CircuitBootstrappingPlan, CircuitBootstrappingPlanLayout,
     },
 };

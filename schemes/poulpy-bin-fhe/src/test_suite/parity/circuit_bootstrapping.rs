@@ -5,9 +5,10 @@ use crate::{
         BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
         CircuitBootstrappingKeyPreparedFactory,
     },
-    blind_rotation::{BlindRotationKeyLayout, CGGI},
-    circuit_bootstrapping::{
-        CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared,
+    bootstrapping::CGGI,
+    layouts::{
+        BlindRotationKeyLayout, CircuitBootstrappingKey, CircuitBootstrappingKeyInfos, CircuitBootstrappingKeyLayout,
+        CircuitBootstrappingKeyPrepared,
     },
 };
 use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};

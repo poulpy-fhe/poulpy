@@ -13,14 +13,15 @@ use poulpy_hal::{
 };
 
 use crate::{
-    blind_rotation::{BlindRotationAlgo, BlindRotationKeyLayout, BlindRotationKeyPreparedFactory},
-    circuit_bootstrapping::{
-        CircuitBootstrappingExecute, CircuitBootstrappingKey, CircuitBootstrappingKeyEncryptSk, CircuitBootstrappingKeyLayout,
-        CircuitBootstrappingKeyPrepared, CircuitBootstrappingKeyPreparedFactory,
+    api::{
+        BlindRotationKeyPreparedFactory, CircuitBootstrappingExecute, CircuitBootstrappingKeyEncryptSk,
+        CircuitBootstrappingKeyPreparedFactory,
     },
+    bootstrapping::BlindRotationAlgo,
+    layouts::{BlindRotationKeyLayout, CircuitBootstrappingKey, CircuitBootstrappingKeyLayout, CircuitBootstrappingKeyPrepared},
+    test_suite::parity::{assert_short_scratch_panics, snapshot_ggsw},
 };
 
-use crate::test_suite::parity::{assert_short_scratch_panics, snapshot_ggsw};
 use poulpy_core::test_suite::noise::glwe_decrypt_checked;
 use poulpy_core::test_suite::{assert_refuses_before_scratch, with_scratch};
 use poulpy_core::{

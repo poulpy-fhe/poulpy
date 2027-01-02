@@ -20,13 +20,15 @@ use poulpy_hal::{
 use rand::Rng;
 use std::borrow::Borrow;
 
-use crate::test_suite::bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext};
-use crate::test_suite::parity::{assert_panics_with, assert_short_scratch_panics, snapshot_glwe};
 use crate::{
-    bdd_arithmetic::{
-        BDDKeyPrepared, FheUint, FheUintPrepared, FheUintPreparedEncryptSk, FheUintPreparedFactory, GLWECmux, ToBits,
+    api::{FheUintPreparedEncryptSk, GLWECmux},
+    bootstrapping::BlindRotationAlgo,
+    encoding::ToBits,
+    layouts::{BDDKeyPrepared, BlindRotationKeyInfos, FheUint, FheUintPrepared, FheUintPreparedFactory},
+    test_suite::{
+        bdd_arithmetic::{TEST_GGSW_INFOS, TEST_GLWE_INFOS, TestContext},
+        parity::{assert_panics_with, assert_short_scratch_panics, snapshot_glwe},
     },
-    blind_rotation::{BlindRotationAlgo, BlindRotationKeyInfos},
 };
 
 type Uint<BE> = FheUint<<BE as Backend>::OwnedBuf, u32, i64>;
