@@ -12,7 +12,7 @@
 //! - `n`: ring-degree exponent, which with the secret weights fixes the modulus bounds
 //!   (see [Security](#security));
 //! - `d`: input scale exponent the caller must arrive at;
-//! - `k`: output width in bits, at the input scale. The usable budget is
+//! - `k`: maximum output width in bits, at the input scale. The usable budget is
 //!   `output_k - input_k`.
 //!   S2C-first also reserves the pre-ModUp transform consumption in `input_k`;
 //! - `p`: guaranteed output precision in bits (see [`BootstrappingPreset::log2_precision`]);
@@ -72,7 +72,7 @@ use poulpy_hal::layouts::{ConjugateInvariant, MaxBase2k, Module, Standard};
 
 use crate::numerics::CKKSFloat;
 use crate::{
-    CKKSCompositionError, CKKSLayout, CoeffsMeta, GLWEPlaintextMeta, ReplicatedLayout, Scale, SlotLayout, SlotsKind,
+    CKKSCompositionError, CKKSLayout, CKKSResult, CoeffsMeta, GLWEPlaintextMeta, ReplicatedLayout, Scale, SlotLayout, SlotsKind,
     layouts::{
         BootstrappingKeysLayout, BootstrappingPipeline, BootstrappingPlan, BootstrappingTechniques, CIConversion,
         DFTOutputFormat, DFTPlan, DFTType, EvalModPlan, EvalModRing, EvalModType, EvalRoundPlus, SparseSecretEncapsulation,
@@ -249,7 +249,6 @@ pub struct BootstrappingPreset {
     plan: BootstrappingPlan,
     pub(crate) keys_layout: BootstrappingKeysLayout,
     input_k: usize,
-    output_k: usize,
     bootstrap_k: usize,
     dense_log_modulus: usize,
     sparse_log_modulus: usize,
@@ -539,8 +538,8 @@ impl BootstrappingPreset {
         )
     }
 
-    /// Re-derives the preset to leave `output_k` bits, for a circuit that spends fewer than the preset offers: the
-    /// raised width and every key follow.
+    /// Rebuilds the preset and its key layouts for a new maximum output width at setup.
+    /// To reuse prepared keys, select the width with [`Self::bootstrap_layout_for_output_k`] instead.
     pub fn with_output_k(&self, output_k: usize) -> Result<Self> {
         build(
             "with_output_k",
@@ -815,9 +814,14 @@ impl BootstrappingPreset {
         self.input_k
     }
 
-    /// Width after bootstrapping, at the input scale.
+    /// Maximum output width covered by the preset's evaluation keys, at the input scale.
+    pub fn max_output_k(&self) -> usize {
+        self.spec.output_k
+    }
+
+    /// Output width with the default [`Self::bootstrap_layout`].
     pub fn output_k(&self) -> usize {
-        self.output_k
+        self.max_output_k()
     }
 
     /// Physical width at ModUp, and the bootstrap allocation width.
@@ -825,7 +829,8 @@ impl BootstrappingPreset {
         self.bootstrap_k
     }
 
-    /// Validated circuit plan.
+    /// Circuit plan for independently sized keys. To use the preset's range of output widths,
+    /// pass the preset itself to [`compile_preset`](crate::layouts::BootstrappingContextPrepared::compile_preset).
     pub fn plan(&self) -> &BootstrappingPlan {
         &self.plan
     }
@@ -848,9 +853,29 @@ impl BootstrappingPreset {
         self.ciphertext_layout(self.bootstrap_k)
     }
 
-    /// Logical layout produced by the bootstrap, at the input scale.
+    /// Destination layout for one bootstrap leaving `output_k` bits at the input scale.
+    /// Compile the context with the preset and use its input scale. Allocate this layout for one width
+    /// or [`Self::bootstrap_layout`] for the full range. Set the destination's `k` to the returned layout's
+    /// `k` before querying scratch and calling [`ckks_bootstrap`](crate::api::CKKSBootstrappingOps::ckks_bootstrap).
+    /// The selected width must fit the allocation. To reuse scratch, take the largest query over the widths used.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CKKSCompositionError::InvalidOperand`] outside `input_k()..=max_output_k()`.
+    pub fn bootstrap_layout_for_output_k(&self, output_k: usize) -> CKKSResult<CKKSLayout> {
+        crate::ckks_ensure_operand!(
+            "bootstrap_layout_for_output_k",
+            (self.input_k..=self.max_output_k()).contains(&output_k),
+            "output width {output_k} is outside {}..={}",
+            self.input_k,
+            self.max_output_k()
+        );
+        Ok(self.ciphertext_layout(self.plan.bootstrap_k(output_k, self.log_delta())))
+    }
+
+    /// Logical layout produced by the default bootstrap, at the input scale.
     pub fn output_layout(&self) -> CKKSLayout {
-        self.ciphertext_layout(self.output_k)
+        self.ciphertext_layout(self.output_k())
     }
 
     fn ciphertext_layout(&self, k: usize) -> CKKSLayout {
@@ -1510,7 +1535,6 @@ fn finish(op: &'static str, spec: PresetSpec, n: usize, plan: BootstrappingPlan)
         plan,
         keys_layout,
         input_k,
-        output_k,
         bootstrap_k,
         dense_log_modulus,
         sparse_log_modulus,
@@ -1563,6 +1587,32 @@ mod tests {
     }
     use crate::CKKSInfos;
     use crate::presets::first_factor::FIRST_FACTOR_GUARD_BITS;
+
+    #[test]
+    fn runtime_output_widths_cover_the_preset_range() {
+        for preset in [
+            n15_d35_k180_p18_c2s().unwrap(),
+            n16_d35_k685_p19_s2c_ffr_ci_subring().unwrap(),
+        ] {
+            let (min, max) = (preset.input_k(), preset.max_output_k());
+            let overhead = preset.bootstrap_k() - max;
+            for k in min..=max {
+                let layout = preset.bootstrap_layout_for_output_k(k).unwrap();
+                assert_eq!(layout.k().as_usize(), k + overhead);
+                assert_eq!(layout.meta, preset.input_layout().meta);
+            }
+            for k in [0, min - 1, max + 1, usize::MAX] {
+                let err = preset.bootstrap_layout_for_output_k(k).unwrap_err();
+                assert!(matches!(
+                    err.composition(),
+                    Some(CKKSCompositionError::InvalidOperand {
+                        op: "bootstrap_layout_for_output_k",
+                        ..
+                    })
+                ));
+            }
+        }
+    }
 
     #[test]
     fn n15_d35_k180_p18_c2s_is_composable_and_within_bounds() {

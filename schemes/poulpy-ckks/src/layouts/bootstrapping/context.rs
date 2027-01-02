@@ -8,7 +8,7 @@ use poulpy_core::{
 use poulpy_hal::layouts::{Backend, ConjugateInvariant, Module, ScratchArena};
 
 use crate::{
-    CKKSCtBounds, SlotLayout,
+    CKKSCtBounds, CKKSLayout, SlotLayout,
     api::{
         CKKSDFTMatrixOps, CKKSDFTMatrixPreparedFactory, CKKSDFTOps, CKKSEncodingHostOps, CKKSEncodingOps, CKKSEncodingScalar,
         CKKSRightOperandPreparedFactory,
@@ -18,6 +18,7 @@ use crate::{
         EvalMod, EvalModPlan, ModRaiseFirstFactor, ModRaisePrepared, Split, Standard, eval_mod::ckks_eval_mod_compile,
         mod_raise::first_factor_prepare,
     },
+    presets::bootstrapping::BootstrappingPreset,
 };
 
 use super::{
@@ -25,6 +26,13 @@ use super::{
     eval_mod_ci::{CIPre, EvalModCI},
     key_widths::{RotationKeyOffsets, StageWidths},
 };
+
+#[derive(Clone, Copy)]
+pub(crate) struct PresetWidths {
+    pub(crate) log_delta: usize,
+    pub(crate) min: usize,
+    pub(crate) max: usize,
+}
 
 /// Compiled [`BootstrappingPlan`]: the resident DFT matrices and encoded EvalMod
 /// the bootstrapping pipeline evaluates.
@@ -36,6 +44,7 @@ pub struct BootstrappingContextPrepared<BE: Backend, F> {
     /// The plan the context was compiled from, at the degree it was compiled for: the recipe
     /// of its keys.
     pub(crate) plan: BootstrappingPlan,
+    pub(crate) preset_widths: Option<PresetWidths>,
     /// `log2` of the degree of the ciphertexts the context bootstraps, see [`Self::bootstrap_degree`].
     log_n: usize,
     /// Prepared CoeffsToSlots matrix (homomorphic encoding).
@@ -88,6 +97,13 @@ impl<BE: Backend, F> CKKSDFTFactors<BE, Encode, Standard> for BootstrappingConte
 }
 
 impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
+    pub(crate) fn raise_layout(&self, mut working: CKKSLayout) -> CKKSLayout {
+        if let Some(widths) = self.preset_widths {
+            working.glwe_layout.k = widths.max.into();
+        }
+        working
+    }
+
     /// The offsets of the rotation keys at the compile degree.
     pub(crate) fn rotation_key_offsets(&self) -> &[RotationKeyOffsets] {
         &self.rotation_key_offsets
@@ -199,6 +215,7 @@ impl<BE: Backend, F> BootstrappingContextPrepared<BE, F> {
 /// preparation budget.
 pub struct BootstrappingContext<BE: Backend, F> {
     plan: BootstrappingPlan,
+    preset_widths: Option<PresetWidths>,
     log_n: usize,
     coeffs_to_slots: DFTMatrix<BE, Encode, Split>,
     coeffs_to_slots_first_factor: Option<ModRaiseFirstFactor<CKKSPlaintextOwned<BE>>>,
@@ -213,6 +230,12 @@ pub struct BootstrappingContext<BE: Backend, F> {
 pub type BootstrappingContextUnprepared<BE, F> = BootstrappingContext<BE, F>;
 
 impl<BE: Backend, F> BootstrappingContext<BE, F> {
+    pub(crate) fn with_preset_widths(mut self, log_delta: usize, input_k: usize, max: usize) -> Self {
+        let min = self.plan.bootstrap_k(input_k, log_delta);
+        self.preset_widths = Some(PresetWidths { log_delta, min, max });
+        self
+    }
+
     /// Scratch required by [`Self::prepare`]: the largest selected preparation
     /// budget among the matrices and the first factor on the raise.
     pub fn prepare_tmp_bytes(&self, module: &Module<BE>) -> usize
@@ -252,6 +275,7 @@ impl<BE: Backend, F> BootstrappingContext<BE, F> {
     {
         let Self {
             plan,
+            preset_widths,
             log_n,
             coeffs_to_slots,
             coeffs_to_slots_first_factor,
@@ -299,6 +323,7 @@ impl<BE: Backend, F> BootstrappingContext<BE, F> {
         };
         let mut context = BootstrappingContextPrepared {
             plan,
+            preset_widths,
             log_n,
             coeffs_to_slots,
             mod_raise,
@@ -354,6 +379,26 @@ where
         CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
     {
         Self::compile_unprepared(module, base2k, plan, scratch)?.prepare(module, scratch)
+    }
+
+    /// Compiles the preset at its radix for all supported output widths. ModUp uses
+    /// the maximum width. Each call selects the remaining stages' width at the preset input scale.
+    /// Scratch requirements are those of [`Self::compile`] for [`BootstrappingPreset::plan`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compile`].
+    pub fn compile_preset(module: &Module<BE>, preset: &BootstrappingPreset, scratch: &mut ScratchArena<'_, BE>) -> Result<Self>
+    where
+        Module<BE>: CKKSDFTMatrixPreparedFactory<BE>
+            + CKKSDFTOps<BE>
+            + CKKSDFTMatrixOps<BE, F>
+            + CKKSEncodingOps<BE, F>
+            + CKKSRightOperandPreparedFactory<BE>,
+        Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+        CKKSPlaintextOwned<BE>: GLWEToBackendRef<BE> + CKKSCtBounds + GLWEDiagonalProd<BE>,
+    {
+        Self::compile_preset_unprepared(module, preset, scratch)?.prepare(module, scratch)
     }
 
     /// Scratch of [`Self::compile_unprepared`] for `plan`. On the standard ring, the largest of
@@ -440,6 +485,25 @@ where
         Ok(context)
     }
 
+    /// First stage of [`Self::compile_preset`]. Size scratch with
+    /// [`Self::compile_unprepared_tmp_bytes`] on [`BootstrappingPreset::plan`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compile_unprepared`].
+    pub fn compile_preset_unprepared(
+        module: &Module<BE>,
+        preset: &BootstrappingPreset,
+        scratch: &mut ScratchArena<'_, BE>,
+    ) -> Result<BootstrappingContext<BE, F>>
+    where
+        Module<BE>: CKKSDFTMatrixOps<BE, F> + CKKSEncodingOps<BE, F>,
+        Module<BE>: CKKSEncodingOps<BE, F, ConjugateInvariant>,
+    {
+        let context = Self::compile_unprepared(module, preset.base2k().into(), preset.plan(), scratch)?;
+        Ok(context.with_preset_widths(preset.log_delta(), preset.input_k(), preset.bootstrap_k()))
+    }
+
     /// The stages on `module`: the DFT matrices, and EvalMod on the standard ring.
     fn compile_stages(
         module: &Module<BE>,
@@ -480,6 +544,7 @@ where
 
         Ok(BootstrappingContext {
             plan: plan.clone(),
+            preset_widths: None,
             log_n,
             coeffs_to_slots,
             coeffs_to_slots_first_factor,

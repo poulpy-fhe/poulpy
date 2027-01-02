@@ -615,10 +615,13 @@ where
             <Module<BE> as CKKSEncodingHostOps<BE, F>>::ckks_encoding_host_tmp_bytes(module, n / 2),
         );
     // Staged compilation: preparation runs with exactly its advertised scratch.
-    let unprepared = with_scratch::<BE, _>(compile, |scratch| {
+    let mut unprepared = with_scratch::<BE, _>(compile, |scratch| {
         BootstrappingContextPrepared::<BE, F>::compile_unprepared(module, b.into(), &plan, scratch)
     })
     .unwrap();
+    if pipeline == BootstrappingPipeline::C2SFirst && encapsulate {
+        unprepared = unprepared.with_preset_widths(log_delta, k_in, k_boot);
+    }
     let ctx = with_scratch::<BE, _>(unprepared.prepare_tmp_bytes(module), |scratch| {
         unprepared.prepare(module, scratch)
     })
@@ -695,7 +698,13 @@ where
 {
     CASES
         .into_iter()
-        .map(|shape| whole_bootstrap(module, &fixture_case::<BE, F>(params, module, shape)))
+        .map(|shape| {
+            let mut case = fixture_case::<BE, F>(params, module, shape);
+            if let Some(widths) = case.ctx.preset_widths {
+                case.out_layout.glwe_layout.k = (widths.min + 1).into();
+            }
+            whole_bootstrap(module, &case)
+        })
         .collect()
 }
 
@@ -776,7 +785,7 @@ where
     let mut results = Vec::new();
     let mut steps = Vec::new();
     for shape in CASES {
-        let case = fixture_case::<BE, F>(params, module, shape);
+        let mut case = fixture_case::<BE, F>(params, module, shape);
         results.push(whole_bootstrap(module, &case));
         if case.ctx.pipeline() == BootstrappingPipeline::C2SFirst {
             let mut raised = fixture_ciphertext(module, &case.out_layout, 103);
@@ -789,6 +798,12 @@ where
             results.push((result.map_err(|e| e.to_string()), vec![snapshot::<BE, _, Standard>(&raised)]));
         }
         steps.push(compose_steps(module, &case));
+        if let Some(widths) = case.ctx.preset_widths {
+            case.out_layout.glwe_layout.k = (widths.min + 1).into();
+            let narrow = whole_bootstrap(module, &case);
+            assert_eq!(narrow.1[0].layout.k().as_usize(), case.in_layout.k().as_usize() + 1);
+            results.push(narrow);
+        }
     }
     for routes in REPLICATED_BOOTSTRAP_ROUTES {
         results.extend(run_replicated_bootstrap(

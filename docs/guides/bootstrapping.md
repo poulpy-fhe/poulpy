@@ -317,7 +317,33 @@ let input_layout = preset.input_layout();
 let bootstrap_layout = preset.bootstrap_layout();
 ```
 
-Presets are named by what they offer, one token per axis: `n{log_n}_d{log_delta}_k{output_k}_p{log2_precision}_{circuit}`, i.e. ring-degree exponent, input scale exponent, output width in bits, guaranteed output precision in bits, and circuit (`c2s` for C2S-first, `s2c` for S2C-first), followed by a suffix per further technique: `ffr` for the first CoeffsToSlots factor on the raise, `ci` for EvalMod on the conjugate-invariant ring and `factored` for the maps of a replicated layout factored into DFT and placement factors.
+Generate the keys once and pass `&preset` to `BootstrappingContextPrepared::compile_preset` or `compile_preset_unprepared`.
+The context checks the preset's input scale and working width before looking up keys.
+Allocate the destination with `preset.bootstrap_layout()` to cover the full range.
+Each call can leave any number of bits from `preset.input_k()` through `preset.max_output_k()`, inclusive.
+Set the destination's working width before every call because the bootstrap leaves it at the output width.
+Query scratch at each selected width. To reuse one arena, allocate the largest of those queries.
+
+```rust
+use poulpy_core::layouts::{LWEInfos, SetK};
+use poulpy_hal::{api::{ScratchOwnedAlloc, ScratchOwnedBorrow}, layouts::ScratchOwned};
+
+let ctx = BootstrappingContextPrepared::<_, f64>::compile_preset(&module, &preset, &mut setup_scratch)?;
+for output_k in [preset.input_k() + 2 * preset.log_delta(), preset.max_output_k()] {
+    let layout = preset.bootstrap_layout_for_output_k(output_k)?;
+    ct_out.set_k(layout.k());
+    let bytes = module.ckks_bootstrap_tmp_bytes(&ct_out, &ct_in, &ctx, keys_layout);
+    let mut scratch = ScratchOwned::alloc(bytes);
+    module.ckks_bootstrap(&mut ct_out, &ct_in, &ctx, &keys, &mut scratch.borrow())?;
+    assert_eq!(ct_out.k().as_usize(), output_k);
+}
+```
+
+ModUp uses the maximum width required by the key offsets. The remaining stages run at the selected width.
+Use `with_output_k` at setup to change the maximum and derive new key layouts.
+For keys sized independently with `BootstrappingKeyPolicy`, compile `preset.plan()` to run ModUp at the destination's working width.
+
+Presets are named by what they offer, one token per axis: `n{log_n}_d{log_delta}_k{max_output_k}_p{log2_precision}_{circuit}`, i.e. ring-degree exponent, input scale exponent, maximum output width in bits, guaranteed output precision in bits, and circuit (`c2s` for C2S-first, `s2c` for S2C-first), followed by a suffix per further technique: `ffr` for the first CoeffsToSlots factor on the raise, `ci` for EvalMod on the conjugate-invariant ring and `factored` for the maps of a replicated layout factored into DFT and placement factors.
 All output layouts use the input scale. The net usable budget is `output_k - input_k`: the application must stop consuming at `input_k`.
 This matters for S2C-first presets: their SlotsToCoeffs runs before ModUp on the application's width, so `input_k` includes that consumption and a larger tail of the output is reserved than for a C2S-first preset; compare presets across circuits by their usable budget, never by `k`.
 The presets of the full layout take inputs at scale `2^35` and use an optimized Han–Ki EvalMod, but for `n16_d35_k685_p19_s2c_ffr_ci_subring`, which uses `CompactCos` (those of a replicated layout are in [its guide](replicated.md#presets)):

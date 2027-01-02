@@ -1,8 +1,8 @@
 //! Bootstrapping parameterization: [`BootstrappingPlan`] and its compiled form,
 //! [`BootstrappingContextPrepared`], built once and reused across bootstraps.
 //!
-//! Torus widths (`base2k`, `log_delta`, the input and raised moduli) are not part of a plan: they stay per-ciphertext
-//! metadata, read at call time.
+//! Ciphertext widths are read at call time. A preset also records the range of working widths
+//! served by its keys, whose row offsets fix the width of ModUp.
 
 use poulpy_core::layouts::{GLWELayout, Rank};
 

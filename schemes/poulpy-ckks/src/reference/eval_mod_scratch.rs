@@ -1,64 +1,22 @@
-use poulpy_core::layouts::{
-    BSGSMeta, Base2K, Degree, GGLWEInfos, GLWEInfos, GLWEPlaintextInfos, GLWEPlaintextMeta, IntPolyInfos, LWEInfos, Rank, Scale,
-    TorusPrecision,
-};
+use poulpy_core::layouts::{BSGSMeta, GGLWEInfos, GLWEInfos, GLWEPlaintextMeta, IntPolyInfos, LWEInfos, Scale};
 use poulpy_core::oep::GLWEMulPlainImpl;
 use poulpy_core::{GLWEBytesOf, GLWECopy, GLWENormalize};
 use poulpy_hal::api::{CnvOps, VecZnxBigNormalizeTmpBytes, VecZnxIdftApplyTmpBytes, VecZnxRshTmpBytes};
 use poulpy_hal::layouts::{Backend, Module, Ring};
 
 use crate::{
-    CKKSCtBounds, CKKSInfos,
+    CKKSCtBounds,
     api::{
         CKKSAddOps, CKKSCopyOps, CKKSFactoredPolynomialEvaluationOps, CKKSMulAddOps, CKKSMulOps, CKKSPolynomialEvaluationOps,
         CKKSPow2Ops, CKKSRoundOps, CKKSSubOps, PolynomialInputTransform,
     },
-    layouts::eval_mod::{EvalMod, EvalModBase},
+    layouts::{
+        ciphertext::CKKSWorkLayout,
+        eval_mod::{EvalMod, EvalModBase},
+    },
     power_basis::populated_powers,
 };
 use crate::{SlotLayout, SlotsKind};
-
-#[derive(Clone, Copy)]
-struct EvalModWorkCtInfos {
-    n: Degree,
-    base2k: Base2K,
-    rank: Rank,
-    max_size: usize,
-    k: TorusPrecision,
-    meta: GLWEPlaintextMeta,
-}
-
-impl LWEInfos for EvalModWorkCtInfos {
-    fn base2k(&self) -> Base2K {
-        self.base2k
-    }
-
-    fn n(&self) -> Degree {
-        self.n
-    }
-
-    fn max_size(&self) -> usize {
-        self.max_size
-    }
-
-    fn k(&self) -> TorusPrecision {
-        self.k
-    }
-}
-
-impl GLWEInfos for EvalModWorkCtInfos {
-    fn rank(&self) -> Rank {
-        self.rank
-    }
-}
-
-impl GLWEPlaintextInfos for EvalModWorkCtInfos {
-    fn plaintext_meta(&self) -> Option<GLWEPlaintextMeta> {
-        Some(self.meta)
-    }
-}
-
-impl CKKSInfos for EvalModWorkCtInfos {}
 
 pub fn ckks_eval_mod_tmp_bytes_reference<BE: Backend + GLWEMulPlainImpl<Rg>, R, C, P, F, T, Rg: Ring>(
     module: &Module<BE>,
@@ -90,7 +48,7 @@ where
     T: GGLWEInfos,
 {
     let work_k = ct.k().as_usize().max(ct.log_budget() + params.plan.f_mod_log_delta);
-    let work = EvalModWorkCtInfos {
+    let work = CKKSWorkLayout {
         n: ct.n(),
         base2k: ct.base2k(),
         rank: ct.rank(),
@@ -200,7 +158,7 @@ where
     // The polynomials carve their temporaries beside the powers.
     // The identity transform takes the input itself as the first power, at its allocation when it holds the working
     // width.
-    let first_power = EvalModWorkCtInfos {
+    let first_power = CKKSWorkLayout {
         max_size: work.max_size.max(ct.max_size()),
         ..work
     };

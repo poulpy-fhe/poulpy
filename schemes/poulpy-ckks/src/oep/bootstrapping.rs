@@ -15,10 +15,7 @@ use crate::{
     },
     oep::{
         CKKSAddImpl, CKKSCopyImpl, CKKSDFTImpl, CKKSPow2Impl,
-        derived::bootstrapping::{
-            ckks_bootstrap_derived, ckks_bootstrap_tmp_bytes_derived, ckks_functional_bootstrap_derived,
-            ckks_functional_bootstrap_tmp_bytes_derived,
-        },
+        derived::bootstrapping::{ckks_bootstrap_derived, ckks_bootstrap_tmp_bytes_derived, ckks_functional_bootstrap_derived},
     },
 };
 
@@ -44,10 +41,10 @@ pub unsafe trait CKKSBootstrappingImpl: Backend + CKKSDFTImpl + CKKSCopyImpl + C
         C1: CKKSCtBounds,
         C2: CKKSCtBounds,
     {
-        ckks_bootstrap_tmp_bytes_derived(module, ct_out, ct_in, ctx, keys_layout)
+        ckks_bootstrap_tmp_bytes_derived(module, ct_out, ct_in, ctx, None, keys_layout)
     }
 
-    /// Default body: `ckks_functional_bootstrap_tmp_bytes_derived`, the carved ciphertexts of
+    /// Default body: `ckks_bootstrap_tmp_bytes_derived`, the carved ciphertexts of
     /// [`Self::ckks_functional_bootstrap`] and the largest query of its selected steps; may report less, never less
     /// than the body takes.
     fn ckks_functional_bootstrap_tmp_bytes<C1, C2, F>(
@@ -62,7 +59,7 @@ pub unsafe trait CKKSBootstrappingImpl: Backend + CKKSDFTImpl + CKKSCopyImpl + C
         C1: CKKSCtBounds,
         C2: CKKSCtBounds,
     {
-        ckks_functional_bootstrap_tmp_bytes_derived(module, ct_out, ct_in, ctx, luts, keys_layout)
+        ckks_bootstrap_tmp_bytes_derived(module, ct_out, ct_in, ctx, Some(luts), keys_layout)
     }
 
     /// Scratch bound of [`Self::ckks_mod_raise`]; may report less than the reference, never less than the body takes.

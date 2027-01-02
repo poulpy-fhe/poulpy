@@ -1,7 +1,7 @@
 //! The bootstrap and the functional bootstrap, composed from the public steps.
 use poulpy_core::{
     GLWEBytesOf,
-    layouts::{GLWELayout, GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetBSGSMeta},
+    layouts::{GLWEToBackendMut, GLWEToBackendRef, LWEInfos, SetBSGSMeta},
 };
 use poulpy_hal::layouts::{Backend, Module, ScratchArena};
 
@@ -13,6 +13,7 @@ use crate::{
         CKKSCiphertextOwned, CKKSDFTFactors, CKKSEvalModInfos, CKKSPlaintextOwned, Decode, Encode, EncodedLut,
         ScratchArenaTakeCKKSCiphertext, Standard,
         bootstrapping::bootstrap_layouts,
+        ciphertext::CKKSWorkLayout,
         validation::{check_bootstrap_entry, check_functional_entry},
     },
     oep::CKKSBootstrappingImpl,
@@ -22,8 +23,8 @@ use crate::{
 /// scratch than the wide key.
 fn dft_tmp_bytes<BE, Dir, Fmt, D>(
     module: &Module<BE>,
-    dst: &CKKSLayout,
-    src: &CKKSLayout,
+    dst: &impl CKKSCtBounds,
+    src: &impl CKKSCtBounds,
     dft: &D,
     keys_layout: &BootstrappingKeysLayout,
 ) -> usize
@@ -45,6 +46,7 @@ pub(crate) fn ckks_bootstrap_tmp_bytes_derived<BE, C1, C2, F>(
     res: &C1,
     a: &C2,
     ctx: &BootstrappingContextPrepared<BE, F>,
+    luts: Option<&[EncodedLut<CKKSPlaintextOwned<BE>>]>,
     keys_layout: &BootstrappingKeysLayout,
 ) -> usize
 where
@@ -53,89 +55,58 @@ where
     C2: CKKSCtBounds,
 {
     let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = s2c_layouts(res, a, &run);
+    let (working, in_layout) = s2c_layouts(res, a, &run);
+    let boot_layout = ctx.raise_layout(working);
     let boot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&boot_layout));
     let in_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&in_layout));
 
-    let mut after_raise = dft_tmp_bytes::<_, Encode, Standard, _>(module, &boot_layout, &boot_layout, &run, keys_layout)
-        .max(module.ckks_bootstrap_eval_mod_tmp_bytes(res, &boot_layout, &run, keys_layout));
+    let stages = ctx.stage_widths();
+    let k = working.k().as_usize();
+    let eval_bits = if luts.is_some() { 0 } else { stages.eval_mod_bits() };
+    let starts = stages.stage_starts(k, a.k().as_usize(), eval_bits);
+    // Narrowing leaves the allocation of the raised ciphertext in place.
+    let z = CKKSWorkLayout::at(&boot_layout, k);
+    let slots = CKKSWorkLayout::at(&boot_layout, starts.as_ref().map_or(k, |s| s.after_c2s));
+    let eval = match luts {
+        Some(luts) => module.ckks_eval_lut_tmp_bytes(res, &slots, &run, luts, keys_layout),
+        None => module.ckks_bootstrap_eval_mod_tmp_bytes(res, &slots, &run, keys_layout),
+    };
+    let mut after_raise = dft_tmp_bytes::<_, Encode, Standard, _>(module, &z, &z, &run, keys_layout).max(eval);
     if let Some(bypass) = ctx.coeffs_to_slots_bypass() {
-        let size = boot_layout.size();
-        after_raise = boot_bytes
+        let hp_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&working));
+        let hp = CKKSWorkLayout::at(&working, k.saturating_sub(bypass.consumed_bits()));
+        let evaluated = CKKSWorkLayout::at(res, starts.as_ref().map_or(k, |s| s.after_eval));
+        let sum = CKKSWorkLayout::at(&working, starts.as_ref().map_or(k, |s| s.after_step));
+        after_raise = hp_bytes
             + after_raise
-                .max(dft_tmp_bytes(module, &boot_layout, &boot_layout, bypass, keys_layout))
-                .max(module.ckks_copy_tmp_bytes(&boot_layout, &boot_layout))
-                .max(module.ckks_copy_tmp_bytes(res, &boot_layout))
-                .max(module.ckks_mul_pow2_tmp_bytes(size))
-                .max(module.ckks_add_tmp_bytes(size));
+                .max(dft_tmp_bytes(module, &working, &working, bypass, keys_layout))
+                .max(module.ckks_copy_tmp_bytes(&working, &z))
+                .max(module.ckks_copy_tmp_bytes(&evaluated, &sum))
+                .max(module.ckks_mul_pow2_tmp_bytes(hp.size()))
+                .max(module.ckks_add_tmp_bytes(hp.size()));
     }
-
-    let raise = module.ckks_mod_raise_tmp_bytes(&boot_layout, &in_layout, ctx, keys_layout);
-    let stages = match ctx.pipeline() {
+    if boot_layout.k() > working.k() {
+        after_raise = after_raise.max(module.ckks_mul_pow2_tmp_bytes(boot_layout.size()));
+    }
+    let input_k = a.k().as_usize();
+    let coeffs = CKKSWorkLayout::at(&in_layout, stages.raise_input_k(input_k).unwrap_or(input_k));
+    let raise = module.ckks_mod_raise_tmp_bytes(&boot_layout, &coeffs, ctx, keys_layout);
+    let before_raise = match ctx.pipeline() {
         BootstrappingPipeline::S2CFirst => {
-            let input = match CKKSDFTFactors::<BE, Decode, Standard>::dft_plan(&run).slot_layout() {
+            let input = match ctx.slots_to_coeffs().plan().slot_layout() {
                 SlotLayout::Full => module.ckks_double_tmp_bytes(in_layout.size()),
                 SlotLayout::Replicated(_) => module.ckks_copy_tmp_bytes(&in_layout, a),
             };
-            let before_raise = dft_tmp_bytes::<_, Decode, Standard, _>(module, &in_layout, &in_layout, &run, keys_layout)
-                .max(input)
-                .max(raise);
-            after_raise.max(in_bytes + before_raise)
+            let copy = CKKSWorkLayout::at(&in_layout, input_k);
+            dft_tmp_bytes::<_, Decode, Standard, _>(module, &copy, &copy, &run, keys_layout).max(input)
         }
         BootstrappingPipeline::C2SFirst => {
-            // SlotsToCoeffs writes `res`, whose allocation can be wider than its `k`.
-            let out_layout = CKKSLayout {
-                glwe_layout: GLWELayout {
-                    k: res.max_k(),
-                    ..boot_layout.glwe_layout
-                },
-                meta: boot_layout.meta,
-            };
-            let before_raise = module.ckks_copy_tmp_bytes(&in_layout, &in_layout).max(raise);
-            after_raise
-                .max(dft_tmp_bytes(
-                    module,
-                    &out_layout,
-                    &boot_layout,
-                    ctx.slots_to_coeffs(),
-                    keys_layout,
-                ))
-                .max(in_bytes + before_raise)
+            let out = CKKSWorkLayout::at(res, starts.map_or(k, |s| s.slots_to_coeffs));
+            after_raise = after_raise.max(dft_tmp_bytes(module, &out, &out, ctx.slots_to_coeffs(), keys_layout));
+            module.ckks_copy_tmp_bytes(&in_layout, a)
         }
     };
-    boot_bytes + stages
-}
-
-/// `ckks_functional_bootstrap_derived`: the raised ciphertext beside every stage, the copy of the input beside the
-/// stages up to the raise.
-pub(crate) fn ckks_functional_bootstrap_tmp_bytes_derived<BE, C1, C2, F>(
-    module: &Module<BE>,
-    res: &C1,
-    a: &C2,
-    ctx: &BootstrappingContextPrepared<BE, F>,
-    luts: &[EncodedLut<CKKSPlaintextOwned<BE>>],
-    keys_layout: &BootstrappingKeysLayout,
-) -> usize
-where
-    BE: CKKSBootstrappingImpl,
-    C1: CKKSCtBounds,
-    C2: CKKSCtBounds,
-{
-    let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = s2c_layouts(res, a, &run);
-    let boot_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&boot_layout));
-    let in_bytes = BE::scratch_aligned(module.glwe_bytes_of_from_infos(&in_layout));
-    let input = match ctx.slots_to_coeffs().plan().slot_layout() {
-        SlotLayout::Full => module.ckks_double_tmp_bytes(in_layout.size()),
-        SlotLayout::Replicated(_) => module.ckks_copy_tmp_bytes(&in_layout, a),
-    };
-    let before_raise = dft_tmp_bytes(module, &in_layout, &in_layout, ctx.slots_to_coeffs(), keys_layout)
-        .max(input)
-        .max(module.ckks_mod_raise_tmp_bytes(&boot_layout, &in_layout, ctx, keys_layout));
-    boot_bytes
-        + dft_tmp_bytes(module, &boot_layout, &boot_layout, ctx.coeffs_to_slots(), keys_layout)
-            .max(module.ckks_eval_lut_tmp_bytes(res, &boot_layout, &run, luts, keys_layout))
-            .max(in_bytes + before_raise)
+    boot_bytes + after_raise.max(in_bytes + before_raise.max(raise))
 }
 
 /// The working layout of a bootstrap into `res` and the copy of `a` SlotsToCoeffs runs on, wide enough for the lift of
@@ -181,6 +152,24 @@ where
     })
 }
 
+// Offset keys fix ModUp's width. Drop the excess high bits before the remaining factors.
+fn narrow_after_raise<BE, Z>(
+    module: &Module<BE>,
+    z: &mut Z,
+    working: &CKKSLayout,
+    scratch: &mut ScratchArena<'_, BE>,
+) -> Result<()>
+where
+    BE: CKKSBootstrappingImpl,
+    Z: GLWEToBackendMut<BE> + GLWEToBackendRef<BE> + CKKSCtBounds + SetCKKSInfos,
+{
+    if z.k() > working.k() {
+        module.ckks_mul_pow2_assign(z.k().as_usize() - working.k().as_usize(), z, scratch)?;
+        z.set_k(working.k());
+    }
+    Ok(())
+}
+
 /// Default body of `ckks_bootstrap`: the steps by the plan of `ctx`, through a [`BootstrappingRun`] of the input's
 /// metadata.
 pub(crate) fn ckks_bootstrap_derived<BE, F, K>(
@@ -199,13 +188,13 @@ where
 {
     check_bootstrap_entry(module, res, a, ctx, keys, scratch.available())?;
     let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = s2c_layouts(&*res, a, &run);
+    let (working, in_layout) = s2c_layouts(&*res, a, &run);
+    let boot_layout = ctx.raise_layout(working);
     scratch.scope(|scratch| {
         let (mut z, mut scratch) = scratch.take_ckks_ciphertext_scratch(&boot_layout, a.meta());
         match ctx.pipeline() {
             BootstrappingPipeline::S2CFirst => {
                 slots_to_coeffs_and_raise(module, &mut z, a, &in_layout, &run, keys, &mut scratch)?;
-                coeffs_to_slots_and_eval_mod(module, res, &mut z, &run, keys, &mut scratch)
             }
             BootstrappingPipeline::C2SFirst => {
                 // The raise clobbers its input: it works on a copy, released once `z` holds the raised ciphertext.
@@ -214,10 +203,14 @@ where
                     module.ckks_copy(&mut copy, a, &mut scratch)?;
                     module.ckks_mod_raise(&mut z, &mut copy, &run, keys, &mut scratch)
                 })?;
-                coeffs_to_slots_and_eval_mod(module, res, &mut z, &run, keys, &mut scratch)?;
-                module.ckks_slots_to_coeffs_assign(res, &run, keys, &mut scratch)
             }
         }
+        narrow_after_raise(module, &mut z, &working, &mut scratch)?;
+        coeffs_to_slots_and_eval_mod(module, res, &mut z, &run, keys, &mut scratch)?;
+        if ctx.pipeline() == BootstrappingPipeline::C2SFirst {
+            module.ckks_slots_to_coeffs_assign(res, &run, keys, &mut scratch)?;
+        }
+        Ok(())
     })
 }
 
@@ -272,10 +265,12 @@ where
 {
     check_functional_entry(module, res, a, ctx, luts, keys, scratch.available())?;
     let run = ctx.run(a.meta());
-    let (boot_layout, in_layout) = s2c_layouts(&res[0], a, &run);
+    let (working, in_layout) = s2c_layouts(&res[0], a, &run);
+    let boot_layout = ctx.raise_layout(working);
     scratch.scope(|scratch| {
         let (mut z, mut scratch) = scratch.take_ckks_ciphertext_scratch(&boot_layout, a.meta());
         slots_to_coeffs_and_raise(module, &mut z, a, &in_layout, &run, keys, &mut scratch)?;
+        narrow_after_raise(module, &mut z, &working, &mut scratch)?;
         module.ckks_coeffs_to_slots_assign(&mut z, &run, keys, &mut scratch)?;
         module.ckks_eval_lut(res, &z, &run, luts, keys, &mut scratch)
     })
