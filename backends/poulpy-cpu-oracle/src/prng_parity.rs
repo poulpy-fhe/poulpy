@@ -20,8 +20,8 @@ use poulpy_hal::{
     sampling::{Distribution, Noise},
     source::PrivateSeed,
     test_suite::{
-        TestBackend, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, upload_scalar_znx, upload_vec_znx,
-        vec_znx_backend_mut, vec_znx_backend_ref,
+        TestBackend, download_scalar_znx, download_vec_znx, scalar_znx_backend_mut, source_of_seed, upload_scalar_znx,
+        upload_vec_znx, vec_znx_backend_mut, vec_znx_backend_ref,
     },
 };
 use rand_chacha::{
@@ -103,7 +103,13 @@ where
     );
     (0..COLS).for_each(|col| host.at_mut(col, 0).fill(SENTINEL));
     let mut res = upload_scalar_znx::<BE, Rg>(&host);
-    module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(&mut res), 1, dist, seed);
+    module.scalar_znx_fill_distribution(
+        1,
+        &mut scalar_znx_backend_mut::<BE, Rg>(&mut res),
+        1,
+        dist,
+        &mut source_of_seed(seed),
+    );
     download_scalar_znx::<BE, Rg>(&res).at(1, 0).to_vec()
 }
 
@@ -121,12 +127,21 @@ where
     );
     let mut res = upload_vec_znx::<BE, Rg>(&zero);
     let mut wide = module.vec_znx_big_alloc::<Rg>(n, COLS, live);
-    module.vec_znx_big_from_small(&mut wide.to_backend_mut(), 1, &vec_znx_backend_ref::<BE, Rg>(&res), 1);
-    module.vec_znx_add_noise(BASE2K, K, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), 1, noise, seed);
-    module.vec_znx_big_add_noise(BASE2K, K, &mut wide.to_backend_mut(), 1, noise, seed);
+    module.vec_znx_big_from_small(1, &mut wide.to_backend_mut(), 1, &vec_znx_backend_ref::<BE, Rg>(&res), 1);
+    module.vec_znx_add_noise(
+        1,
+        BASE2K,
+        K,
+        &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
+        1,
+        noise,
+        &mut source_of_seed(seed),
+    );
+    module.vec_znx_big_add_noise(1, BASE2K, K, &mut wide.to_backend_mut(), 1, noise, &mut source_of_seed(seed));
     // Read the wide draw back into column 0 at full limb precision, retaining any nonzero padding.
     let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_big_normalize_tmp_bytes());
     module.vec_znx_big_normalize(
+        1,
         &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
         BASE2K,
         live * BASE2K,
@@ -135,7 +150,7 @@ where
         &wide.to_backend_ref(),
         BASE2K,
         1,
-        None,
+        &mut [],
         &mut scratch.arena(),
     );
     let drawn = download_vec_znx::<BE, Rg>(&res);
@@ -246,7 +261,7 @@ fn assert_mask<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>, n: usize) {
             word.copy_from_slice(&parent.next_u32().to_le_bytes());
         }
         let mut stream = Stream::open(child, &PrivateSeed::from(bytes), 0);
-        module.vec_znx_fill_uniform_source(16, 16, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), 0, &mut source);
+        module.vec_znx_fill_uniform_source(1, 16, 16, &mut vec_znx_backend_mut::<BE, Rg>(&mut res), 0, &mut source);
         for &digit in download_vec_znx::<BE, Rg>(&res).at(0, 0) {
             assert_eq!(digit, (stream.next_u64() & 0xffff) as i64 - 32768);
         }

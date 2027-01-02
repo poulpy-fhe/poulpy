@@ -35,7 +35,7 @@ where
 
     bencher.iter(|| {
         let a_backend = scalar_znx_backend_ref::<B>(&a);
-        module.svp_ppol_prepare(&mut svp.to_backend_mut(), 0, &a_backend, 0);
+        module.svp_ppol_prepare(1, &mut svp.to_backend_mut(), 0, &a_backend, 0);
         module.synchronize();
         black_box(());
     });
@@ -60,9 +60,7 @@ where
         let svp = svp.to_backend_ref();
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = res.to_backend_mut();
-        for j in 0..sweep.cols {
-            module.svp_apply_dft(&mut res, j, &svp, j, &a, j, &mut scratch.borrow());
-        }
+        module.svp_apply_dft(sweep.cols, &mut res, 0, &svp, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -82,9 +80,7 @@ where
 
     bencher.iter(|| {
         let svp = svp.to_backend_ref();
-        for j in 0..sweep.cols {
-            module.svp_apply_dft_to_dft(&mut res.to_backend_mut(), j, &svp, j, &a.to_backend_ref(), j);
-        }
+        module.svp_apply_dft_to_dft(sweep.cols, &mut res.to_backend_mut(), 0, &svp, 0, 0, &a.to_backend_ref(), 0);
         module.synchronize();
         black_box(());
     });
@@ -103,9 +99,7 @@ where
 
     bencher.iter(|| {
         let svp = svp.to_backend_ref();
-        for j in 0..sweep.cols {
-            module.svp_apply_dft_to_dft_assign(&mut res.to_backend_mut(), j, &svp, j);
-        }
+        module.svp_apply_dft_to_dft_assign(sweep.cols, &mut res.to_backend_mut(), 0, &svp, 0, 0);
         module.synchronize();
         black_box(());
     });

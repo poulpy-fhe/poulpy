@@ -158,10 +158,11 @@ where
                 <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord, Rg> as VecZnxToBackendRef<BE, Rg>>::to_backend_ref(
                     &pt_have.data,
                 );
-            module.vec_znx_sub_assign(&mut pt_want_data, 0, &pt_have_data, 0);
+            module.vec_znx_sub_assign(1, &mut pt_want_data, 0, &pt_have_data, 0);
         }
         let mut pt_noise = upload_glwe_plaintext(module, &pt_want);
         module.vec_znx_normalize_assign(
+            1,
             pt_noise.base2k().as_usize(),
             pt_noise.data.size() * pt_noise.base2k().as_usize(),
             0,
@@ -316,6 +317,7 @@ where
         let mut conjugate = upload_glwe_plaintext(module, &pt_template);
         for gal_el in module.glwe_trace_galois_elements(module.n().into(), levels.clone(), reverse) {
             module.vec_znx_automorphism(
+                1,
                 gal_el,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut conjugate.data),
                 0,
@@ -323,6 +325,7 @@ where
                 0,
             );
             module.vec_znx_add_assign(
+                1,
                 &mut vec_znx_backend_mut::<BE, Rg>(&mut want.data),
                 0,
                 &vec_znx_backend_ref::<BE, Rg>(&conjugate.data),
@@ -351,12 +354,14 @@ where
         glwe_decrypt_checked(module, &ct, &mut have, &sk_dft, &mut scratch.borrow());
 
         module.vec_znx_sub_assign(
+            1,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut want.data),
             0,
             &vec_znx_backend_ref::<BE, Rg>(&have.data),
             0,
         );
         module.vec_znx_normalize_assign(
+            1,
             base2k,
             want.data.size() * base2k,
             0,

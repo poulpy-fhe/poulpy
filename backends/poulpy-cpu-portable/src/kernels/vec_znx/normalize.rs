@@ -296,6 +296,7 @@ fn test_vec_znx_normalize_cross_base2k() {
                 let min_prec: u32 = (in_size * in_base2k).min(out_size * out_base2k) as u32;
                 let mut want: VecZnx<AlignedBuf, i64> = alloc_host_vec_znx(n, 1, in_size);
                 module.vec_znx_fill_uniform_source(
+                    1,
                     60,
                     in_size * 60,
                     &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut want),
@@ -305,6 +306,7 @@ fn test_vec_znx_normalize_cross_base2k() {
 
                 let mut have: VecZnx<AlignedBuf, i64> = alloc_host_vec_znx(n, 1, out_size);
                 module.vec_znx_fill_uniform_source(
+                    1,
                     60,
                     out_size * 60,
                     &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut have),
@@ -386,6 +388,7 @@ fn test_vec_znx_normalize_limb_bounds() {
                     for out_size in 1..=4usize {
                         let mut want: VecZnx<AlignedBuf, i64> = alloc_host_vec_znx(n, 1, in_size);
                         module.vec_znx_fill_uniform_source(
+                            1,
                             62,
                             in_size * 62,
                             &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut want),

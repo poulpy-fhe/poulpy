@@ -339,21 +339,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
 
     fn cnv_apply_dft(
         module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, Self, R>,
-        a_col: usize,
-        b: &CnvPVecRBackendRef<'_, Self, R>,
-        b_col: usize,
-        b_galois: i64,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        Self::cnv_apply_dft_columns(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, 0, b_galois, scratch)
-    }
-
-    fn cnv_apply_dft_columns(
-        module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, R>,
@@ -400,21 +385,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn cnv_apply_dft_add(
-        module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, Self, R>,
-        a_col: usize,
-        b: &CnvPVecRBackendRef<'_, Self, R>,
-        b_col: usize,
-        b_galois: i64,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        Self::cnv_apply_dft_columns_add(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, 0, b_galois, scratch)
-    }
-
-    fn cnv_apply_dft_columns_add(
         module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
@@ -463,17 +433,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn cnv_apply_dft_sum(
-        module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, Self, R>,
-        res_col: usize,
-        terms: &[CnvDftAccTerm<'_, Self, R>],
-        _scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        sum_columns(module, 1, cnv_offset, res, res_col, terms, false);
-    }
-
-    fn cnv_apply_dft_sum_columns(
         module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
@@ -565,20 +524,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn cnv_by_const_apply(
-        module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut VecZnxBigBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, R>,
-        a_col: usize,
-        b: &VecZnxBackendRef<'_, Self, R>,
-        b_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        Self::cnv_by_const_apply_columns(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
-    }
-
-    fn cnv_by_const_apply_columns(
         _module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
@@ -604,20 +549,6 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalCnvImpl<R> for NTT4x30Gpu<RT> {
     }
 
     fn cnv_by_const_apply_add(
-        module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut VecZnxBigBackendMut<'_, Self, R>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, R>,
-        a_col: usize,
-        b: &VecZnxBackendRef<'_, Self, R>,
-        b_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        Self::cnv_by_const_apply_columns_add(module, 1, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
-    }
-
-    fn cnv_by_const_apply_columns_add(
         _module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,

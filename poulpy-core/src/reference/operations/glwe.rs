@@ -158,7 +158,7 @@ where
             // The live limbs the query counts, of operands allocated wider.
             let a_live = vec_znx_backend_ref_from_ref::<BE, Rg>(&a.data).window_limbs(0, 1, a.size());
             let b_live = vec_znx_backend_ref_from_ref::<BE, Rg>(&b_backend.data).window_limbs(0, 1, b.size());
-            self.cnv_by_const_apply_columns(
+            self.cnv_by_const_apply(
                 cols,
                 cnv_offset_hi,
                 &mut res_big,
@@ -169,7 +169,7 @@ where
                 0,
                 &mut scratch.borrow(),
             );
-            self.vec_znx_big_normalize_columns(
+            self.vec_znx_big_normalize(
                 cols,
                 &mut res.to_backend_mut().data,
                 res_base2k,
@@ -198,7 +198,7 @@ where
 
         let n = res.n().as_usize();
         let (mut res_dft, mut scratch) = scratch.borrow().take_vec_znx_dft_scratch(n, cols, product_size);
-        self.cnv_apply_dft_columns(
+        self.cnv_apply_dft(
             cols,
             cnv_offset_hi,
             &mut res_dft,
@@ -212,8 +212,8 @@ where
             &mut scratch.borrow(),
         );
         let (mut res_big, mut scratch) = scratch.take_vec_znx_big_scratch(n, cols, product_size);
-        self.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch.borrow());
-        self.vec_znx_big_normalize_columns(
+        self.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch.borrow());
+        self.vec_znx_big_normalize(
             cols,
             &mut res.to_backend_mut().data,
             res_base2k,
@@ -265,7 +265,7 @@ where
             {
                 let res_ref = res.to_backend_ref();
                 let res_live = vec_znx_backend_ref_from_ref::<BE, Rg>(&res_ref.data).window_limbs(0, 1, res_ref.size());
-                self.cnv_by_const_apply_columns(
+                self.cnv_by_const_apply(
                     cols,
                     cnv_offset_hi,
                     &mut res_big,
@@ -277,7 +277,7 @@ where
                     &mut scratch.borrow(),
                 );
             }
-            self.vec_znx_big_normalize_columns(
+            self.vec_znx_big_normalize(
                 cols,
                 &mut res.to_backend_mut().data,
                 ab_base2k,
@@ -310,7 +310,7 @@ where
 
         let n = res.n().as_usize();
         let (mut res_dft, mut scratch) = scratch.borrow().take_vec_znx_dft_scratch(n, cols, product_size);
-        self.cnv_apply_dft_columns(
+        self.cnv_apply_dft(
             cols,
             cnv_offset_hi,
             &mut res_dft,
@@ -324,8 +324,8 @@ where
             &mut scratch.borrow(),
         );
         let (mut res_big, mut scratch) = scratch.take_vec_znx_big_scratch(n, cols, product_size);
-        self.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch.borrow());
-        self.vec_znx_big_normalize_columns(
+        self.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch.borrow());
+        self.vec_znx_big_normalize(
             cols,
             &mut res.to_backend_mut().data,
             ab_base2k,
@@ -420,16 +420,25 @@ where
                 let b = b.to_backend_ref();
                 let b = vec_znx_backend_ref_from_ref::<BE, Rg>(&b.data).window_limbs(0, 1, b_size);
                 if shift != 0 {
-                    self.vec_znx_rsh(base2k, shift, &mut shifted.to_backend_mut(), 0, &b, 0, &mut scratch.borrow());
+                    self.vec_znx_rsh(
+                        1,
+                        base2k,
+                        shift,
+                        &mut shifted.to_backend_mut(),
+                        0,
+                        &b,
+                        0,
+                        &mut scratch.borrow(),
+                    );
                 }
                 let shifted = shifted.to_backend_ref();
                 let b = if shift == 0 { &b } else { &shifted };
                 let mut accumulate = |a: &crate::layouts::GLWEBackendRef<'_, BE, Rg>, scratch: &mut ScratchArena<'_, BE>| {
                     let a_live = vec_znx_backend_ref_from_ref::<BE, Rg>(&a.data).window_limbs(0, 1, a.size());
                     if index == 0 {
-                        self.cnv_by_const_apply_columns(cols, cnv_offset, &mut big, 0, &a_live, 0, b, 0, scratch);
+                        self.cnv_by_const_apply(cols, cnv_offset, &mut big, 0, &a_live, 0, b, 0, scratch);
                     } else {
-                        self.cnv_by_const_apply_columns_add(cols, cnv_offset, &mut big, 0, &a_live, 0, b, 0, scratch);
+                        self.cnv_by_const_apply_add(cols, cnv_offset, &mut big, 0, &a_live, 0, b, 0, scratch);
                     }
                 };
                 let GLWELeftOperand::Ciphertext(a) = a.to_left_operand() else {
@@ -459,15 +468,15 @@ where
                     self.cnv_pvec_right_prepare(&mut right, &b, &mut scratch_term);
                 } else {
                     let (mut g, mut scratch_g) = scratch_term.borrow().take_vec_znx_scratch(b.n(), 1, g_size);
-                    self.vec_znx_rsh(base2k, shift, &mut g.to_backend_mut(), 0, &b, 0, &mut scratch_g.borrow());
+                    self.vec_znx_rsh(1, base2k, shift, &mut g.to_backend_mut(), 0, &b, 0, &mut scratch_g.borrow());
                     self.cnv_pvec_right_prepare(&mut right, &g.to_backend_ref(), &mut scratch_g);
                 }
                 let right = right.to_backend_ref();
                 let mut apply = |left: &CnvPVecLBackendRef<'_, BE, Rg>, scratch: &mut ScratchArena<'_, BE>| {
                     if index == 0 {
-                        self.cnv_apply_dft_columns(cols, cnv_offset, &mut acc, 0, left, 0, &right, 0, 0, 1, scratch);
+                        self.cnv_apply_dft(cols, cnv_offset, &mut acc, 0, left, 0, &right, 0, 0, 1, scratch);
                     } else {
-                        self.cnv_apply_dft_columns_add(cols, cnv_offset, &mut acc, 0, left, 0, &right, 0, 0, 1, scratch);
+                        self.cnv_apply_dft_add(cols, cnv_offset, &mut acc, 0, left, 0, &right, 0, 0, 1, scratch);
                     }
                 };
                 match a.to_left_operand() {
@@ -483,7 +492,7 @@ where
                 }
             }
             if !has_constants {
-                self.vec_znx_idft_normalize_columns(
+                self.vec_znx_idft_normalize(
                     cols,
                     &mut res.data,
                     base2k,
@@ -500,10 +509,10 @@ where
             } else {
                 if has_others {
                     let (mut sum, mut rest) = scratch.borrow().take_vec_znx_big_scratch(n, cols, acc_size);
-                    self.vec_znx_idft_apply_columns(cols, &mut sum, 0, &acc.to_backend_ref(), 0, &mut rest);
-                    self.vec_znx_big_add_columns_assign(cols, &mut big, 0, &sum.to_backend_ref(), 0);
+                    self.vec_znx_idft_apply(cols, &mut sum, 0, &acc.to_backend_ref(), 0, &mut rest);
+                    self.vec_znx_big_add_assign(cols, &mut big, 0, &sum.to_backend_ref(), 0);
                 }
-                self.vec_znx_big_normalize_columns(
+                self.vec_znx_big_normalize(
                     cols,
                     &mut res.data,
                     base2k,
@@ -1085,7 +1094,7 @@ where
             );
         } else {
             let (mut a_conv, mut scratch_norm) = scratch.borrow().take_vec_znx_scratch(res.n().as_usize(), pairs, a_dft_size);
-            self.vec_znx_normalize_columns(
+            self.vec_znx_normalize(
                 pairs,
                 &mut a_conv,
                 key_base2k,
@@ -1120,13 +1129,13 @@ where
         self.gglwe_product_dft_reference(&mut res_dft, &a_dft_ref, &tsk.0, 1, &mut scratch_2);
         let (mut res_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        self.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch_3.borrow());
+        self.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch_3.borrow());
 
         if a_base2k == key_base2k {
-            self.vec_znx_big_add_small_columns_assign(cols, &mut res_big, 0, &a_backend.data, 0);
+            self.vec_znx_big_add_small_assign(cols, &mut res_big, 0, &a_backend.data, 0);
         } else {
             let (mut a_conv, mut scratch_norm) = scratch_3.borrow().take_vec_znx_scratch(res.n().as_usize(), cols, a_dft_size);
-            self.vec_znx_normalize_columns(
+            self.vec_znx_normalize(
                 cols,
                 &mut a_conv,
                 key_base2k,
@@ -1138,11 +1147,11 @@ where
                 0,
                 &mut scratch_norm,
             );
-            self.vec_znx_big_add_small_columns_assign(cols, &mut res_big, 0, &a_conv.to_backend_ref(), 0);
+            self.vec_znx_big_add_small_assign(cols, &mut res_big, 0, &a_conv.to_backend_ref(), 0);
         }
 
         res.set_canonical(true);
-        self.vec_znx_big_normalize_columns(
+        self.vec_znx_big_normalize(
             cols,
             &mut res.to_backend_mut().data,
             res_base2k,
@@ -1505,7 +1514,7 @@ where
         b: &CnvPVecRBackendRef<'_, BE, Rg>,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        self.cnv_apply_dft_columns(2, cnv_offset_hi, diag, 0, a, 0, b, 0, 1, 1, scratch);
+        self.cnv_apply_dft(2, cnv_offset_hi, diag, 0, a, 0, b, 0, 1, 1, scratch);
         self.cnv_pairwise_apply_dft(cnv_offset_hi, cross, 0, a, b, 0, 1, scratch);
         let diag_ref = poulpy_hal::layouts::vec_znx_dft_backend_ref_from_mut(diag);
         self.vec_znx_dft_sum_columns_sub_assign(2, cross, 0, &diag_ref, 0);
@@ -1707,15 +1716,15 @@ where
                 DiagonalOperand::Unprepared(_) => b_prep.to_backend_ref(),
             };
             if t == 0 {
-                self.cnv_apply_dft_columns(cols, cnv_offset_hi, diag, 0, &a, 0, &b, 0, 1, 1, &mut scratch.borrow());
+                self.cnv_apply_dft(cols, cnv_offset_hi, diag, 0, &a, 0, &b, 0, 1, 1, &mut scratch.borrow());
             } else {
-                self.cnv_apply_dft_columns_add(cols, cnv_offset_hi, diag, 0, &a, 0, &b, 0, 1, 1, &mut scratch.borrow());
+                self.cnv_apply_dft_add(cols, cnv_offset_hi, diag, 0, &a, 0, &b, 0, 1, 1, &mut scratch.borrow());
             }
             if t == 0 {
                 self.cnv_pairwise_apply_dft_pairs(cols, cnv_offset_hi, cross, 0, &a, &b, 0, &mut scratch.borrow());
             } else {
                 self.cnv_pairwise_apply_dft_pairs(cols, cnv_offset_hi, &mut pairwise, 0, &a, &b, 0, &mut scratch.borrow());
-                self.vec_znx_dft_add_columns_assign(cross.cols(), cross, 0, &pairwise.to_backend_ref(), 0);
+                self.vec_znx_dft_add_assign(cross.cols(), cross, 0, &pairwise.to_backend_ref(), 0);
             }
         }
         // A cross column holds the sum of `(a[i] + a[j]) * (b[i] + b[j])` until the diagonal products are taken out.
@@ -2382,8 +2391,8 @@ fn glwe_mul_relinearize_one_pass<BE, R, A, B, AP, BP, H, Rg: Ring>(
                 $b,
                 &mut pair_scratch,
             );
-            module.vec_znx_dft_add_columns_assign(2, &mut diag, 0, &pair_diag.to_backend_ref(), 0);
-            module.vec_znx_dft_add_assign(&mut cross, 0, &pair_cross.to_backend_ref(), 0);
+            module.vec_znx_dft_add_assign(2, &mut diag, 0, &pair_diag.to_backend_ref(), 0);
+            module.vec_znx_dft_add_assign(1, &mut cross, 0, &pair_cross.to_backend_ref(), 0);
         }};
     }
     match rest {
@@ -2494,7 +2503,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         res.set_canonical(true);
         if let Some(out) = dft_out {
             let res = res.to_backend_ref();
-            module.vec_znx_dft_apply_columns(diag.cols(), 1, 0, out, 0, &res.data, 0);
+            module.vec_znx_dft_apply(diag.cols(), 1, 0, out, 0, &res.data, 0);
         }
         return;
     }
@@ -2503,6 +2512,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
     let tsk = &tsk.get_tensor_key(tensor_infos.k).unwrap_or_else(|e| panic!("{e}"));
     let (mut d2_digits, mut scratch) = scratch.take_vec_znx_scratch(n, 1, d2_size);
     module.vec_znx_idft_normalize(
+        1,
         &mut d2_digits,
         base2k,
         d2_size * base2k,
@@ -2512,7 +2522,7 @@ pub(crate) fn glwe_relinearize_columns<BE, R, H, Rg: Ring>(
         1,
         base2k,
         None,
-        None,
+        &mut [],
         &mut scratch.borrow(),
     );
 
@@ -2606,7 +2616,7 @@ fn glwe_tensor_columns<BE, R, AP, BP, Rg: Ring>(
     let (mut diag, scratch) = scratch.borrow().take_vec_znx_dft_scratch(n, cols, dft_size);
     let (mut cross, mut scratch) = scratch.take_vec_znx_dft_scratch(n, crate::layouts::pairs(cols - 1), dft_size);
     let (a_ref, b_ref) = (a_prep.to_backend_ref(), b_prep.to_backend_ref());
-    module.cnv_apply_dft_columns(
+    module.cnv_apply_dft(
         cols,
         cnv_offset_hi,
         &mut diag,
@@ -3046,17 +3056,15 @@ where
         let max_col: usize = (a.rank().max(b.rank()) + 1).into();
         let self_col: usize = (res.rank() + 1).into();
 
-        for i in 0..min_col {
-            self.vec_znx_add(&mut res.data, i, &a.data, i, &b.data, i);
-        }
+        self.vec_znx_add(min_col, &mut res.data, 0, &a.data, 0, &b.data, 0);
 
         if a.rank() > b.rank() {
-            self.vec_znx_copy_columns(max_col - min_col, &mut res.data, min_col, &a.data, min_col);
+            self.vec_znx_copy(max_col - min_col, &mut res.data, min_col, &a.data, min_col);
         } else {
-            self.vec_znx_copy_columns(max_col - min_col, &mut res.data, min_col, &b.data, min_col);
+            self.vec_znx_copy(max_col - min_col, &mut res.data, min_col, &b.data, min_col);
         }
 
-        self.vec_znx_zero_columns(self_col - max_col, &mut res.data, max_col);
+        self.vec_znx_zero(self_col - max_col, &mut res.data, max_col);
     }
 
     fn glwe_add_assign_reference<R, A>(&self, res: &mut R, a: &A)
@@ -3071,7 +3079,7 @@ where
         assert_eq!(res.base2k(), a.base2k());
         assert!(res.rank() >= a.rank());
 
-        self.vec_znx_add_columns_assign((a.rank() + 1).into(), &mut res.data, 0, &a.data, 0);
+        self.vec_znx_add_assign((a.rank() + 1).into(), &mut res.data, 0, &a.data, 0);
     }
 }
 
@@ -3120,19 +3128,15 @@ where
         let max_col: usize = (a.rank().max(b.rank()) + 1).into();
         let self_col: usize = (res.rank() + 1).into();
 
-        for i in 0..min_col {
-            self.vec_znx_sub(&mut res.data, i, &a.data, i, &b.data, i);
-        }
+        self.vec_znx_sub(min_col, &mut res.data, 0, &a.data, 0, &b.data, 0);
 
         if a.rank() > b.rank() {
-            self.vec_znx_copy_columns(max_col - min_col, &mut res.data, min_col, &a.data, min_col);
+            self.vec_znx_copy(max_col - min_col, &mut res.data, min_col, &a.data, min_col);
         } else {
-            for i in min_col..max_col {
-                self.vec_znx_negate(&mut res.data, i, &b.data, i);
-            }
+            self.vec_znx_negate(max_col - min_col, &mut res.data, min_col, &b.data, min_col);
         }
 
-        self.vec_znx_zero_columns(self_col - max_col, &mut res.data, max_col);
+        self.vec_znx_zero(self_col - max_col, &mut res.data, max_col);
     }
 
     fn glwe_sub_assign_reference<R, A>(&self, res: &mut R, a: &A)
@@ -3147,9 +3151,7 @@ where
         assert_eq!(res.base2k(), a.base2k());
         assert!(res.rank() == a.rank() || a.rank() == 0);
 
-        for i in 0..(a.rank() + 1).into() {
-            self.vec_znx_sub_assign(&mut res.data, i, &a.data, i);
-        }
+        self.vec_znx_sub_assign((a.rank() + 1).into(), &mut res.data, 0, &a.data, 0);
     }
 }
 
@@ -3181,9 +3183,7 @@ where
         operand_degree(self.n(), &[a.n(), res.n()]);
         assert_eq!(a.rank(), res.rank());
         let cols = res.rank().as_usize() + 1;
-        for i in 0..cols {
-            self.vec_znx_negate(&mut res.data, i, &a.data, i);
-        }
+        self.vec_znx_negate(cols, &mut res.data, 0, &a.data, 0);
         res.base2k = a.base2k;
     }
 
@@ -3195,9 +3195,7 @@ where
 
         operand_degree(self.n(), &[res.n()]);
         let cols = res.rank().as_usize() + 1;
-        for i in 0..cols {
-            self.vec_znx_negate_assign(&mut res.data, i);
-        }
+        self.vec_znx_negate_assign(cols, &mut res.data, 0);
     }
 }
 
@@ -3221,7 +3219,7 @@ where
 
         operand_degree(self.n(), &[res.n()]);
         let cols = res.rank().as_usize() + 1;
-        self.vec_znx_zero_columns(cols, &mut res.data, 0);
+        self.vec_znx_zero(cols, &mut res.data, 0);
     }
 }
 
@@ -3262,10 +3260,8 @@ where
         let res_cols: usize = (res.rank() + 1).into();
         let a_cols = (a.rank() + 1).into();
 
-        for i in 0..a_cols {
-            self.vec_znx_rotate(k, &mut res.data, i, &a.data, i);
-        }
-        self.vec_znx_zero_columns(res_cols - a_cols, &mut res.data, a_cols);
+        self.vec_znx_rotate(a_cols, k, &mut res.data, 0, &a.data, 0);
+        self.vec_znx_zero(res_cols - a_cols, &mut res.data, a_cols);
     }
 
     fn glwe_rotate_assign_reference<R>(&self, k: i64, res: &mut R, scratch: &mut ScratchArena<'_, BE>)
@@ -3281,10 +3277,7 @@ where
             Self::glwe_rotate_tmp_bytes_reference(self)
         );
 
-        for i in 0..(res.rank() + 1).into() {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_rotate_assign(k, &mut res.data, i, &mut scratch_iter);
-        }
+        self.vec_znx_rotate_assign((res.rank() + 1).into(), k, &mut res.data, 0, &mut scratch.borrow());
     }
 }
 
@@ -3324,9 +3317,7 @@ where
         operand_degree(self.n(), &[res.n(), a.n()]);
         assert_eq!(res.rank(), a.rank());
 
-        for i in 0..res.rank().as_usize() + 1 {
-            self.vec_znx_mul_xp_minus_one(k, &mut res.data, i, &a.data, i);
-        }
+        self.vec_znx_mul_xp_minus_one(res.rank().as_usize() + 1, k, &mut res.data, 0, &a.data, 0);
     }
 
     fn glwe_mul_xp_minus_one_assign_reference<R>(&self, k: i64, res: &mut R, scratch: &mut ScratchArena<'_, BE>)
@@ -3346,10 +3337,7 @@ where
             tmp_bytes
         );
 
-        for i in 0..res.rank().as_usize() + 1 {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_mul_xp_minus_one_assign(k, &mut res.data, i, &mut scratch_iter);
-        }
+        self.vec_znx_mul_xp_minus_one_assign(res.rank().as_usize() + 1, k, &mut res.data, 0, &mut scratch.borrow());
     }
 }
 
@@ -3413,11 +3401,11 @@ where
 
             let min_rank: usize = res.rank().min(a.rank()).as_usize() + 1;
             if raw {
-                self.vec_znx_copy_columns(min_rank, &mut res.data, 0, &a.data, 0);
+                self.vec_znx_copy(min_rank, &mut res.data, 0, &a.data, 0);
             } else {
                 let base2k = res.base2k().as_usize();
                 let k = res.k().as_usize();
-                self.vec_znx_normalize_columns(
+                self.vec_znx_normalize(
                     min_rank,
                     &mut res.data,
                     base2k,
@@ -3431,7 +3419,7 @@ where
                 );
             }
 
-            self.vec_znx_zero_columns(res.rank().as_usize() + 1 - min_rank, &mut res.data, min_rank);
+            self.vec_znx_zero(res.rank().as_usize() + 1 - min_rank, &mut res.data, min_rank);
         }
         res.set_noise(noise.map(|noise| noise.with_rank(rank)));
     }
@@ -3456,7 +3444,7 @@ where
         let a_live = vec_znx_backend_ref_from_ref::<BE, Rg>(&a.data).window_limbs(0, 1, a.k().as_usize().div_ceil(a_base2k));
         let mut res = res.to_backend_mut();
         let res_base2k = res.base2k().as_usize();
-        self.vec_znx_normalize_columns(
+        self.vec_znx_normalize(
             res.rank().as_usize() + 1,
             &mut res.data,
             res_base2k,
@@ -3547,10 +3535,7 @@ where
         let res_k: usize = res.k().as_usize();
         let cols: usize = res.rank().as_usize() + 1;
         if res_k == res.data.size() * base2k {
-            for i in 0..cols {
-                let mut scratch_iter = scratch.borrow();
-                self.vec_znx_rsh_assign(base2k, k, &mut res.data, i, &mut scratch_iter);
-            }
+            self.vec_znx_rsh_assign(cols, base2k, k, &mut res.data, 0, &mut scratch.borrow());
             return;
         }
         // The in-place kernel only shifts at the full buffer width. A
@@ -3563,6 +3548,7 @@ where
         for i in 0..cols {
             let (mut tmp, mut scratch_iter) = scratch.borrow().take_vec_znx_scratch(n, 1, res.size());
             self.vec_znx_normalize(
+                1,
                 &mut tmp,
                 base2k,
                 res_k,
@@ -3573,7 +3559,7 @@ where
                 i,
                 &mut scratch_iter,
             );
-            self.vec_znx_copy(&mut res.data, i, &tmp.to_backend_ref(), 0);
+            self.vec_znx_copy(1, &mut res.data, i, &tmp.to_backend_ref(), 0);
         }
     }
 
@@ -3598,10 +3584,7 @@ where
         // The in-place kernel shifts at the full buffer width, which rounds at `res_k` when `res_k` fills its limbs
         // and no digit lies past them, as a flag-clear input may have.
         if res_k == res.size() * base2k && (was_canonical || res_k == res.data.size() * base2k) {
-            for i in 0..cols {
-                let mut scratch_iter = scratch.borrow();
-                self.vec_znx_lsh_assign(base2k, k, &mut res.data, i, &mut scratch_iter);
-            }
+            self.vec_znx_lsh_assign(cols, base2k, k, &mut res.data, 0, &mut scratch.borrow());
             return;
         }
         // Otherwise one normalization at `res_k` with offset `k`, through a temporary, as `glwe_rsh_assign`.
@@ -3610,6 +3593,7 @@ where
         for i in 0..cols {
             let (mut tmp, mut scratch_iter) = scratch.borrow().take_vec_znx_scratch(n, 1, res.size());
             self.vec_znx_normalize(
+                1,
                 &mut tmp,
                 base2k,
                 res_k,
@@ -3620,7 +3604,7 @@ where
                 i,
                 &mut scratch_iter,
             );
-            self.vec_znx_copy(&mut res.data, i, &tmp.to_backend_ref(), 0);
+            self.vec_znx_copy(1, &mut res.data, i, &tmp.to_backend_ref(), 0);
         }
     }
 
@@ -3648,7 +3632,7 @@ where
         // destination is canonical at its own `k` instead, which is what a
         // ciphertext whose `k` sits below its allocation needs.
         let res_k: usize = res.k().as_usize();
-        self.vec_znx_normalize_columns(
+        self.vec_znx_normalize(
             res.rank().as_usize() + 1,
             &mut res.data,
             base2k,
@@ -3682,10 +3666,8 @@ where
         assert!(res.rank() >= a.rank());
 
         let base2k: usize = res.base2k().into();
-        for i in 0..a.rank().as_usize() + 1 {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_lsh_add(base2k, k, &mut res.data, i, &a.data, i, &mut scratch_iter);
-        }
+        let cols = a.rank().as_usize() + 1;
+        self.vec_znx_lsh_add(cols, base2k, k, &mut res.data, 0, &a.data, 0, &mut scratch.borrow());
     }
 
     fn glwe_lsh_sub_reference<R, A>(&self, res: &mut R, a: &A, k: usize, scratch: &mut ScratchArena<'_, BE>)
@@ -3708,10 +3690,8 @@ where
         assert!(res.rank() >= a.rank());
 
         let base2k: usize = res.base2k().into();
-        for i in 0..a.rank().as_usize() + 1 {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_lsh_sub(base2k, k, &mut res.data, i, &a.data, i, &mut scratch_iter);
-        }
+        let cols = a.rank().as_usize() + 1;
+        self.vec_znx_lsh_sub(cols, base2k, k, &mut res.data, 0, &a.data, 0, &mut scratch.borrow());
     }
 }
 
@@ -3759,20 +3739,18 @@ where
         let res_base2k = res.base2k().into();
         let res_k = res.k().as_usize();
 
-        for i in 0..res.rank().as_usize() + 1 {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_normalize(
-                &mut res.data,
-                res_base2k,
-                res_k,
-                0,
-                i,
-                &a.data,
-                a.base2k().into(),
-                i,
-                &mut scratch_iter,
-            );
-        }
+        self.vec_znx_normalize(
+            res.rank().as_usize() + 1,
+            &mut res.data,
+            res_base2k,
+            res_k,
+            0,
+            0,
+            &a.data,
+            a.base2k().into(),
+            0,
+            &mut scratch.borrow(),
+        );
     }
 
     fn glwe_normalize_assign_reference<R>(&self, res: &mut R, scratch: &mut ScratchArena<'_, BE>)
@@ -3790,10 +3768,8 @@ where
         );
         let res_base2k = res.base2k().as_usize();
         let res_k = res.k().as_usize();
-        for i in 0..res.rank().as_usize() + 1 {
-            let mut scratch_iter = scratch.borrow();
-            self.vec_znx_normalize_assign(res_base2k, res_k, 0, &mut res.data, i, &mut scratch_iter);
-        }
+        let cols = res.rank().as_usize() + 1;
+        self.vec_znx_normalize_assign(cols, res_base2k, res_k, 0, &mut res.data, 0, &mut scratch.borrow());
     }
 }
 

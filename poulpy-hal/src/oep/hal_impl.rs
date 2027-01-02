@@ -37,33 +37,13 @@ pub unsafe trait HalModuleImpl: Backend {
 /// Implementations must uphold the [backend safety contract](crate::doc::backend_safety)
 /// for layout access, aliasing, scratch usage, arithmetic correctness, and rings.
 pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
-    fn vec_znx_zero(module: &Module<Self>, res: &mut VecZnxBackendMut<'_, Self, Rg>, res_col: usize);
-
-    /// [`Self::vec_znx_zero`] on `cols` consecutive columns. Default body: `vec_znx_zero_columns_derived`, one call per column.
-    fn vec_znx_zero_columns(module: &Module<Self>, cols: usize, res: &mut VecZnxBackendMut<'_, Self, Rg>, res_col: usize) {
-        crate::oep::vec_znx_zero_columns_derived::<Self, Rg>(module, cols, res, res_col)
-    }
+    fn vec_znx_zero(module: &Module<Self>, cols: usize, res: &mut VecZnxBackendMut<'_, Self, Rg>, res_col: usize);
 
     fn vec_znx_normalize_tmp_bytes(module: &Module<Self>) -> usize;
 
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_normalize(
         module: &Module<Self>,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_base2k: usize,
-        a_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::vec_znx_normalize`] on `cols` consecutive columns. Default body: `vec_znx_normalize_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_normalize_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
@@ -74,26 +54,10 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_base2k: usize,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_normalize_columns_derived::<Self, Rg>(
-            module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch,
-        )
-    }
+    );
 
     fn vec_znx_normalize_assign(
         module: &Module<Self>,
-        base2k: usize,
-        k: usize,
-        a_offset: i64,
-        a: &mut VecZnxBackendMut<'_, Self, Rg>,
-        a_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::vec_znx_normalize_assign`] on `cols` consecutive columns. Default body: `vec_znx_normalize_columns_assign_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_normalize_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         base2k: usize,
         k: usize,
@@ -101,9 +65,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a: &mut VecZnxBackendMut<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_normalize_columns_assign_derived::<Self, Rg>(module, cols, base2k, k, a_offset, a, a_col, scratch)
-    }
+    );
 
     /// See [`crate::api::VecZnxGadgetDecomposeTmpBytes`].
     fn vec_znx_gadget_decompose_tmp_bytes(module: &Module<Self>) -> usize;
@@ -112,6 +74,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_gadget_decompose(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -121,26 +84,9 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         scratch: &mut ScratchArena<'_, Self>,
     );
 
-    /// [`Self::vec_znx_gadget_decompose`] on `cols` consecutive columns. Default body: `vec_znx_gadget_decompose_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_gadget_decompose_columns(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        base2k: usize,
-        k_digit: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_gadget_decompose_columns_derived::<Self, Rg>(
-            module, cols, res, res_col, a, a_col, base2k, k_digit, scratch,
-        )
-    }
-
     fn vec_znx_add(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -151,40 +97,31 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_add_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
 
-    /// [`Self::vec_znx_add_assign`] on `cols` consecutive columns. Default body: `vec_znx_add_columns_assign_derived`, one call per column.
-    fn vec_znx_add_columns_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_add_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
-
     /// `res[res_col][res_limb] += a[a_col]`, the scalar seen as a one-limb
     /// `VecZnx`. Default body: `vec_znx_add_scalar_assign_derived`, an
     /// `add_assign` on the one-limb window of `res`.
     fn vec_znx_add_scalar_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         res_limb: usize,
         a: &ScalarZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::oep::vec_znx_add_scalar_assign_derived::<Self, Rg>(module, res, res_col, res_limb, a, a_col)
+        crate::oep::vec_znx_add_scalar_assign_derived::<Self, Rg>(module, cols, res, res_col, res_limb, a, a_col)
     }
 
     fn vec_znx_sub(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -195,6 +132,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_sub_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -203,6 +141,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_sub_negate_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -211,13 +150,14 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_negate(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
 
-    fn vec_znx_negate_assign(module: &Module<Self>, a: &mut VecZnxBackendMut<'_, Self, Rg>, a_col: usize);
+    fn vec_znx_negate_assign(module: &Module<Self>, cols: usize, a: &mut VecZnxBackendMut<'_, Self, Rg>, a_col: usize);
 
     /// Returns scratch bytes for the whole right-shift family, [`Self::vec_znx_rsh`],
     /// [`Self::vec_znx_rsh_add`], [`Self::vec_znx_rsh_sub`] and
@@ -242,6 +182,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// only the normalization carry out of [`Self::vec_znx_rsh_tmp_bytes`].
     fn vec_znx_rsh(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -250,12 +191,13 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_rsh_derived::<Self, Rg>(module, base2k, k, res, res_col, a, a_col, scratch)
+        crate::oep::vec_znx_rsh_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
     }
 
-    /// [`Self::vec_znx_rsh`] on `cols` consecutive columns. Default body: `vec_znx_rsh_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_rsh_columns(
+    /// `res[res_col] += a[a_col] / 2^k`. Default body: `vec_znx_rsh_add_derived`,
+    /// a `vec_znx_rsh` into a `res.size()`-limb temporary carved out of
+    /// [`Self::vec_znx_rsh_tmp_bytes`], then `vec_znx_add_assign`.
+    fn vec_znx_rsh_add(
         module: &Module<Self>,
         cols: usize,
         base2k: usize,
@@ -266,23 +208,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_rsh_columns_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
-    }
-
-    /// `res[res_col] += a[a_col] / 2^k`. Default body: `vec_znx_rsh_add_derived`,
-    /// a `vec_znx_rsh` into a `res.size()`-limb temporary carved out of
-    /// [`Self::vec_znx_rsh_tmp_bytes`], then `vec_znx_add_assign`.
-    fn vec_znx_rsh_add(
-        module: &Module<Self>,
-        base2k: usize,
-        k: usize,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_rsh_add_derived::<Self, Rg>(module, base2k, k, res, res_col, a, a_col, scratch)
+        crate::oep::vec_znx_rsh_add_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
     }
 
     /// Returns scratch bytes for the whole left-shift family, [`Self::vec_znx_lsh`],
@@ -310,6 +236,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// only the normalization carry out of [`Self::vec_znx_lsh_tmp_bytes`].
     fn vec_znx_lsh(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -318,7 +245,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_lsh_derived::<Self, Rg>(module, base2k, k, res, res_col, a, a_col, scratch)
+        crate::oep::vec_znx_lsh_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
     }
 
     /// `res[res_col] += a[a_col] * 2^k`. Default body: `vec_znx_lsh_add_derived`,
@@ -326,6 +253,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// [`Self::vec_znx_lsh_tmp_bytes`], then `vec_znx_add_assign`.
     fn vec_znx_lsh_add(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -334,7 +262,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_lsh_add_derived::<Self, Rg>(module, base2k, k, res, res_col, a, a_col, scratch)
+        crate::oep::vec_znx_lsh_add_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
     }
 
     /// `res[res_col] -= a[a_col] * 2^k`. Default body: `vec_znx_lsh_sub_derived`,
@@ -342,6 +270,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// [`Self::vec_znx_lsh_tmp_bytes`], then `vec_znx_sub_assign`.
     fn vec_znx_lsh_sub(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -350,7 +279,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_lsh_sub_derived::<Self, Rg>(module, base2k, k, res, res_col, a, a_col, scratch)
+        crate::oep::vec_znx_lsh_sub_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
     }
 
     /// `res[res_col] -= a[a_col] / 2^k`. Default body: `vec_znx_rsh_sub_derived`,
@@ -358,6 +287,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// [`Self::vec_znx_rsh_tmp_bytes`], then `vec_znx_sub_assign`.
     fn vec_znx_rsh_sub(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -366,7 +296,7 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_rsh_sub_derived::<Self, Rg>(module, base2k, k, res, res_col, a, a_col, scratch)
+        crate::oep::vec_znx_rsh_sub_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, a, a_col, scratch)
     }
 
     /// `a[a_col] /= 2^k`, in place on the one selected column. Default body:
@@ -374,13 +304,14 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// temporary carved out of [`Self::vec_znx_rsh_tmp_bytes`], then a copy back.
     fn vec_znx_rsh_assign(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         a: &mut VecZnxBackendMut<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_rsh_assign_derived::<Self, Rg>(module, base2k, k, a, a_col, scratch)
+        crate::oep::vec_znx_rsh_assign_derived::<Self, Rg>(module, cols, base2k, k, a, a_col, scratch)
     }
 
     /// `a[a_col] *= 2^k`, in place on the one selected column. Default body:
@@ -388,26 +319,17 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// temporary carved out of [`Self::vec_znx_lsh_tmp_bytes`], then a copy back.
     fn vec_znx_lsh_assign(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         a: &mut VecZnxBackendMut<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_lsh_assign_derived::<Self, Rg>(module, base2k, k, a, a_col, scratch)
+        crate::oep::vec_znx_lsh_assign_derived::<Self, Rg>(module, cols, base2k, k, a, a_col, scratch)
     }
 
     fn vec_znx_automorphism(
-        module: &Module<Self>,
-        k: i64,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_automorphism`] on `cols` consecutive columns. Default body: `vec_znx_automorphism_columns_derived`, one call per column.
-    fn vec_znx_automorphism_columns(
         module: &Module<Self>,
         cols: usize,
         k: i64,
@@ -415,71 +337,36 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_automorphism_columns_derived::<Self, Rg>(module, cols, k, res, res_col, a, a_col)
-    }
+    );
 
     fn vec_znx_automorphism_assign_tmp_bytes(module: &Module<Self>) -> usize;
 
     fn vec_znx_automorphism_assign(
         module: &Module<Self>,
-        k: i64,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::vec_znx_automorphism_assign`] on `cols` consecutive columns. Default body: `vec_znx_automorphism_columns_assign_derived`, one call per column.
-    fn vec_znx_automorphism_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_automorphism_columns_assign_derived::<Self, Rg>(module, cols, k, res, res_col, scratch)
-    }
+    );
 
     fn vec_znx_switch_ring(
         module: &Module<Self>,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_switch_ring`] on `cols` consecutive columns. Default body: `vec_znx_switch_ring_columns_derived`, one call per column.
-    fn vec_znx_switch_ring_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_switch_ring_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     fn vec_znx_copy(
         module: &Module<Self>,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_copy`] on `cols` consecutive columns. Default body: `vec_znx_copy_columns_derived`, one call per column.
-    fn vec_znx_copy_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_copy_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     /// [`Self::vec_znx_copy`] of consecutive columns, each into column 0 of a vector of its own. Default body:
     /// `vec_znx_copy_columns_to_derived`, one call per column.
@@ -496,26 +383,13 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// drawing exactly 32 seed bytes from `source` after validation.
     fn vec_znx_fill_uniform_source(
         module: &Module<Self>,
-        base2k: usize,
-        k: usize,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        source: &mut Source,
-    );
-
-    /// [`Self::vec_znx_fill_uniform_source`] on `cols` consecutive columns, each with the next seed of `source`. Default
-    /// body: `vec_znx_fill_uniform_source_columns_derived`, one call per column.
-    fn vec_znx_fill_uniform_source_columns(
-        module: &Module<Self>,
         cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         source: &mut Source,
-    ) {
-        crate::oep::vec_znx_fill_uniform_source_columns_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, source)
-    }
+    );
 
     /// Every column of `res` filled in increasing order, each with the next
     /// seed of `source`. Default body: `vec_znx_fill_uniform_source_all_derived`.
@@ -529,12 +403,13 @@ pub unsafe trait HalVecZnxImpl<Rg: Ring = Standard>: Backend {
     /// Dispatch to [`HalSamplingImpl`] under `module.sampling_prngs().noise`.
     fn vec_znx_add_noise(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &PrivateSeed,
+        source: &mut Source,
     );
 }
 
@@ -618,41 +493,16 @@ pub unsafe trait HalScalarZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
     /// Dispatch to [`HalSamplingImpl`] under `module.sampling_prngs().secret`.
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,
-        res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        dist: Distribution,
-        seed: &PrivateSeed,
-    );
-
-    /// [`Self::scalar_znx_fill_distribution`] on `cols` consecutive columns, each with the next seed of `source`. Default
-    /// body: `scalar_znx_fill_distribution_columns_derived`, one call per column.
-    fn scalar_znx_fill_distribution_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
         source: &mut Source,
-    ) {
-        crate::oep::scalar_znx_fill_distribution_columns_derived::<Self, Rg>(module, cols, res, res_col, dist, source)
-    }
+    );
 
     /// `res[res_col] = a[a_col](X^k)`. Default body: `scalar_znx_automorphism_derived`,
     /// a `vec_znx_automorphism` on `res` and `a` read as one-limb `VecZnx`. Takes no scratch.
     fn scalar_znx_automorphism(
-        module: &Module<Self>,
-        k: i64,
-        res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &ScalarZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::scalar_znx_automorphism_derived::<Self, Rg>(module, k, res, res_col, a, a_col)
-    }
-
-    /// [`Self::scalar_znx_automorphism`] on `cols` consecutive columns. Default body: `scalar_znx_automorphism_columns_derived`, `vec_znx_automorphism_columns` on one-limb views.
-    #[allow(clippy::too_many_arguments)]
-    fn scalar_znx_automorphism_columns(
         module: &Module<Self>,
         cols: usize,
         k: i64,
@@ -661,7 +511,7 @@ pub unsafe trait HalScalarZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
         a: &ScalarZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::oep::scalar_znx_automorphism_columns_derived::<Self, Rg>(module, cols, k, res, res_col, a, a_col)
+        crate::oep::scalar_znx_automorphism_derived::<Self, Rg>(module, cols, k, res, res_col, a, a_col)
     }
 }
 
@@ -679,12 +529,13 @@ pub unsafe trait HalMatZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
     /// Default body: `mat_znx_copy_derived`, a `vec_znx_copy` on every entry.
     fn mat_znx_copy(
         module: &Module<Self>,
+        cols: usize,
         res: &mut MatZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &MatZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::oep::mat_znx_copy_derived::<Self, Rg>(module, res, res_col, a, a_col)
+        crate::oep::mat_znx_copy_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
     }
 
     /// Default body: `mat_znx_normalize_tmp_bytes_derived`, the scratch of `vec_znx_normalize`.
@@ -695,6 +546,7 @@ pub unsafe trait HalMatZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
     /// Default body: `mat_znx_normalize_derived`, a `vec_znx_normalize` on every entry.
     fn mat_znx_normalize(
         module: &Module<Self>,
+        cols: usize,
         res: &mut MatZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -706,13 +558,14 @@ pub unsafe trait HalMatZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         crate::oep::mat_znx_normalize_derived::<Self, Rg>(
-            module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch,
+            module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch,
         )
     }
 
     /// Default body: `mat_znx_normalize_assign_derived`, a `vec_znx_normalize_assign` on every entry.
     fn mat_znx_normalize_assign(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         a_offset: i64,
@@ -720,7 +573,7 @@ pub unsafe trait HalMatZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::mat_znx_normalize_assign_derived::<Self, Rg>(module, base2k, k, a_offset, a, a_col, scratch)
+        crate::oep::mat_znx_normalize_assign_derived::<Self, Rg>(module, cols, base2k, k, a_offset, a, a_col, scratch)
     }
 }
 
@@ -731,6 +584,7 @@ pub unsafe trait HalMatZnxImpl<Rg: Ring = Standard>: HalVecZnxImpl<Rg> {
 pub unsafe trait HalVecZnxMonomialImpl: HalVecZnxImpl {
     fn vec_znx_rotate(
         module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
@@ -742,6 +596,7 @@ pub unsafe trait HalVecZnxMonomialImpl: HalVecZnxImpl {
 
     fn vec_znx_rotate_assign(
         module: &Module<Self>,
+        cols: usize,
         k: i64,
         a: &mut VecZnxBackendMut<'_, Self>,
         a_col: usize,
@@ -753,13 +608,14 @@ pub unsafe trait HalVecZnxMonomialImpl: HalVecZnxImpl {
     /// `vec_znx_sub_assign` of the unrotated value. Takes no scratch.
     fn vec_znx_mul_xp_minus_one(
         module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self>,
         a_col: usize,
     ) {
-        crate::oep::vec_znx_mul_xp_minus_one_derived::<Self>(module, k, res, res_col, a, a_col)
+        crate::oep::vec_znx_mul_xp_minus_one_derived::<Self>(module, cols, k, res, res_col, a, a_col)
     }
 
     /// Returns scratch bytes required for
@@ -776,12 +632,13 @@ pub unsafe trait HalVecZnxMonomialImpl: HalVecZnxImpl {
     /// and copies it back.
     fn vec_znx_mul_xp_minus_one_assign(
         module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_mul_xp_minus_one_assign_derived::<Self>(module, k, res, res_col, scratch)
+        crate::oep::vec_znx_mul_xp_minus_one_assign_derived::<Self>(module, cols, k, res, res_col, scratch)
     }
 }
 
@@ -793,26 +650,16 @@ pub unsafe trait HalVecZnxMonomialImpl: HalVecZnxImpl {
 pub unsafe trait HalVecZnxCIImpl: Backend {
     fn vec_znx_ci_embed(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, ConjugateInvariant>,
         a_col: usize,
     );
 
-    /// [`Self::vec_znx_ci_embed`] on `cols` consecutive columns. Default body: `vec_znx_ci_embed_columns_derived`, one call per column.
-    fn vec_znx_ci_embed_columns(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut VecZnxBackendMut<'_, Self>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, ConjugateInvariant>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_ci_embed_columns_derived::<Self>(module, cols, res, res_col, a, a_col)
-    }
-
     fn vec_znx_ci_trace(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, ConjugateInvariant>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self>,
@@ -831,25 +678,13 @@ pub unsafe trait HalScalarZnxCIImpl: HalVecZnxCIImpl {
     /// `VecZnx`. Takes no scratch.
     fn scalar_znx_ci_embed(
         module: &Module<Self>,
-        res: &mut ScalarZnxBackendMut<'_, Self>,
-        res_col: usize,
-        a: &ScalarZnxBackendRef<'_, Self, ConjugateInvariant>,
-        a_col: usize,
-    ) {
-        crate::oep::scalar_znx_ci_embed_derived::<Self>(module, res, res_col, a, a_col)
-    }
-
-    /// [`Self::scalar_znx_ci_embed`] on `cols` consecutive columns. Default body: `scalar_znx_ci_embed_columns_derived`, `vec_znx_ci_embed_columns` on one-limb views.
-    #[allow(clippy::too_many_arguments)]
-    fn scalar_znx_ci_embed_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut ScalarZnxBackendMut<'_, Self>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, Self, ConjugateInvariant>,
         a_col: usize,
     ) {
-        crate::oep::scalar_znx_ci_embed_columns_derived::<Self>(module, cols, res, res_col, a, a_col)
+        crate::oep::scalar_znx_ci_embed_derived::<Self>(module, cols, res, res_col, a, a_col)
     }
 }
 
@@ -860,6 +695,7 @@ pub unsafe trait HalScalarZnxCIImpl: HalVecZnxCIImpl {
 /// for backend-native accumulator layouts, arithmetic correctness, and rings.
 pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     fn vec_znx_big_from_small(
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -868,6 +704,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_add(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
@@ -878,23 +715,12 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_add_assign(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_big_add_assign`] on `cols` consecutive columns. Default body: `vec_znx_big_add_columns_assign_derived`, one call per column.
-    fn vec_znx_big_add_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_big_add_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     /// `res[res_col]` += the sum of `cols` consecutive columns of `a`. Default body: `vec_znx_big_sum_columns_add_assign_derived`,
     /// one [`Self::vec_znx_big_add_assign`] per column.
@@ -914,20 +740,6 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     /// keep `a`, limbs beyond both operands are zero.
     fn vec_znx_big_add_small(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &VecZnxBackendRef<'_, Self, Rg>,
-        b_col: usize,
-    ) {
-        crate::oep::vec_znx_big_add_small_derived::<Self, Rg>(module, res, res_col, a, a_col, b, b_col)
-    }
-
-    /// [`Self::vec_znx_big_add_small`] on `cols` consecutive columns. Default body: `vec_znx_big_add_small_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_big_add_small_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -936,33 +748,23 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         b: &VecZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        crate::oep::vec_znx_big_add_small_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col)
+        crate::oep::vec_znx_big_add_small_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col)
     }
 
     /// Required, not derived: the composition would need a `VecZnxBig`
     /// temporary and this form takes no scratch, so the derived body cannot be used.
     fn vec_znx_big_add_small_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
 
-    /// [`Self::vec_znx_big_add_small_assign`] on `cols` consecutive columns. Default body: `vec_znx_big_add_small_columns_assign_derived`, one call per column.
-    fn vec_znx_big_add_small_columns_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_big_add_small_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
-
     fn vec_znx_big_sub(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
@@ -973,6 +775,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_sub_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
@@ -981,6 +784,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_sub_negate_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
@@ -993,20 +797,6 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     /// zero.
     fn vec_znx_big_sub_small_a(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
-        b_col: usize,
-    ) {
-        crate::oep::vec_znx_big_sub_small_a_derived::<Self, Rg>(module, res, res_col, a, a_col, b, b_col)
-    }
-
-    /// [`Self::vec_znx_big_sub_small_a`] on `cols` consecutive columns. Default body: `vec_znx_big_sub_small_a_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_big_sub_small_a_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1015,30 +805,19 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         b: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        crate::oep::vec_znx_big_sub_small_a_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col)
+        crate::oep::vec_znx_big_sub_small_a_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col)
     }
 
     /// Required, not derived: the composition would need a `VecZnxBig`
     /// temporary and this form takes no scratch, so the derived body cannot be used.
     fn vec_znx_big_sub_small_assign(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_big_sub_small_assign`] on `cols` consecutive columns. Default body: `vec_znx_big_sub_small_columns_assign_derived`, one call per column.
-    fn vec_znx_big_sub_small_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_big_sub_small_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     /// Default body: [`crate::oep::vec_znx_big_sub_small_b_derived`]. Over the
     /// whole of `res`, limbs only `a` reaches keep `a`, limbs beyond
@@ -1046,6 +825,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     /// zero.
     fn vec_znx_big_sub_small_b(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
@@ -1053,33 +833,23 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         b: &VecZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        crate::oep::vec_znx_big_sub_small_b_derived::<Self, Rg>(module, res, res_col, a, a_col, b, b_col)
+        crate::oep::vec_znx_big_sub_small_b_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col)
     }
 
     /// Required, not derived: the composition would need a `VecZnxBig`
     /// temporary and this form takes no scratch, so the derived body cannot be used.
     fn vec_znx_big_sub_small_negate_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
 
-    /// [`Self::vec_znx_big_sub_small_negate_assign`] on `cols` consecutive columns. Default body: `vec_znx_big_sub_small_negate_columns_assign_derived`, one call per column.
-    fn vec_znx_big_sub_small_negate_columns_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_big_sub_small_negate_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
-
     fn vec_znx_big_inner_sum(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         res_coeff: usize,
@@ -1100,6 +870,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_scalar_product(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -1110,13 +881,19 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_negate(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
 
-    fn vec_znx_big_negate_assign(module: &Module<Self>, a: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>, a_col: usize);
+    fn vec_znx_big_negate_assign(
+        module: &Module<Self>,
+        cols: usize,
+        a: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
+        a_col: usize,
+    );
 
     fn vec_znx_big_normalize_tmp_bytes(module: &Module<Self>) -> usize;
 
@@ -1127,23 +904,6 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
     /// invalid call with one message before any write.
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_big_normalize(
-        module: &Module<Self>,
-        res: &mut VecZnxBackendMut<'_, Self, Rg>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBigBackendRef<'_, Self, Rg>,
-        a_base2k: usize,
-        a_col: usize,
-        witness: Option<RoundingWitness<'_, Self, Rg>>,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::vec_znx_big_normalize`] on `cols` consecutive columns, each with the witness of its rank in `witnesses`, which
-    /// is empty for none. Default body: `vec_znx_big_normalize_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_big_normalize_columns(
         module: &Module<Self>,
         cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
@@ -1156,11 +916,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         a_col: usize,
         witnesses: &mut [RoundingWitness<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_big_normalize_columns_derived::<Self, Rg>(
-            module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witnesses, scratch,
-        )
-    }
+    );
 
     /// Returns scratch bytes required for [`Self::vec_znx_big_normalize`] with a witness that takes the carry,
     /// with a destination of `res_size` limbs, a quotient of `quotient_size` limbs and a remainder of
@@ -1175,6 +931,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_automorphism(
         module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1186,39 +943,15 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 
     fn vec_znx_big_automorphism_assign(
         module: &Module<Self>,
-        k: i64,
-        a: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        a_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::vec_znx_big_automorphism_assign`] on `cols` consecutive columns. Default body: `vec_znx_big_automorphism_columns_assign_derived`, one call per column.
-    fn vec_znx_big_automorphism_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         k: i64,
         a: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_big_automorphism_columns_assign_derived::<Self, Rg>(module, cols, k, a, a_col, scratch)
-    }
+    );
 
     /// Dispatch to [`HalSamplingImpl`] under `module.sampling_prngs().noise`.
     fn vec_znx_big_add_noise(
-        module: &Module<Self>,
-        base2k: usize,
-        k: usize,
-        res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        noise: Noise,
-        seed: &PrivateSeed,
-    );
-
-    /// [`Self::vec_znx_big_add_noise`] on `cols` consecutive columns, each with the next seed of `source`. Default body:
-    /// `vec_znx_big_add_noise_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_big_add_noise_columns(
         module: &Module<Self>,
         cols: usize,
         base2k: usize,
@@ -1227,9 +960,7 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
         res_col: usize,
         noise: Noise,
         source: &mut Source,
-    ) {
-        crate::oep::vec_znx_big_add_noise_columns_derived::<Self, Rg>(module, cols, base2k, k, res, res_col, noise, source)
-    }
+    );
 }
 
 /// Prepared / DFT-domain `VecZnxDft` extension point.
@@ -1242,18 +973,6 @@ pub unsafe trait HalVecZnxBigImpl<Rg: Ring = Standard>: Backend {
 pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigImpl<Rg> {
     fn vec_znx_dft_apply(
         module: &Module<Self>,
-        step: usize,
-        offset: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_dft_apply`] on `cols` consecutive columns. Default body: `vec_znx_dft_apply_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_dft_apply_columns(
-        module: &Module<Self>,
         cols: usize,
         step: usize,
         offset: usize,
@@ -1261,9 +980,7 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         res_col: usize,
         a: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_apply_columns_derived::<Self, Rg>(module, cols, step, offset, res, res_col, a, a_col)
-    }
+    );
 
     /// [`Self::vec_znx_dft_apply`] of the columns from `a_col` on, taken in the order `order`, into consecutive ones. Default
     /// body: `vec_znx_dft_apply_columns_ordered_derived`, one call per column.
@@ -1285,25 +1002,13 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 
     fn vec_znx_idft_apply(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::vec_znx_idft_apply`] on `cols` consecutive columns. Default body: `vec_znx_idft_apply_columns_derived`, one call per column.
-    fn vec_znx_idft_apply_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_idft_apply_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, scratch)
-    }
+    );
 
     /// Scratch for IDFT normalization without a witness or with a sum. The default body needs a `VecZnxBig` column
     /// of `a_size` limbs plus the larger of the inverse transform's and the plain normalization's scratch.
@@ -1344,29 +1049,6 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
-        res_base2k: usize,
-        res_k: usize,
-        res_offset: i64,
-        res_col: usize,
-        a: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        a_col: usize,
-        a_base2k: usize,
-        addend: Option<(&crate::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
-        witness: Option<RoundingWitness<'_, Self, Rg>>,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_idft_normalize_derived::<Self, Rg>(
-            module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witness, scratch,
-        )
-    }
-
-    /// [`Self::vec_znx_idft_normalize`] on `cols` consecutive columns, the first ones plus the columns `addend` names, each
-    /// with the witness of its rank in `witnesses`, which is empty for none. Default body:
-    /// `vec_znx_idft_normalize_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_idft_normalize_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
@@ -1380,7 +1062,7 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         witnesses: &mut [RoundingWitness<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_idft_normalize_columns_derived::<Self, Rg>(
+        crate::oep::vec_znx_idft_normalize_derived::<Self, Rg>(
             module, cols, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, witnesses, scratch,
         )
     }
@@ -1413,6 +1095,7 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 
     fn vec_znx_dft_add(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
@@ -1423,26 +1106,16 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 
     fn vec_znx_dft_add_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     );
 
-    /// [`Self::vec_znx_dft_add_assign`] on `cols` consecutive columns. Default body: `vec_znx_dft_add_columns_assign_derived`, one call per column.
-    fn vec_znx_dft_add_columns_assign(
-        module: &Module<Self>,
-        cols: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_add_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
-
     fn vec_znx_dft_sub(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
@@ -1453,23 +1126,12 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 
     fn vec_znx_dft_sub_assign(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_dft_sub_assign`] on `cols` consecutive columns. Default body: `vec_znx_dft_sub_columns_assign_derived`, one call per column.
-    fn vec_znx_dft_sub_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_sub_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     /// `res[res_col]` -= the sum of `cols` consecutive columns of `a`. Default body: `vec_znx_dft_sum_columns_sub_assign_derived`,
     /// one [`Self::vec_znx_dft_sub_assign`] per column.
@@ -1500,26 +1162,16 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 
     fn vec_znx_dft_sub_negate_assign(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_dft_sub_negate_assign`] on `cols` consecutive columns. Default body: `vec_znx_dft_sub_negate_columns_assign_derived`, one call per column.
-    fn vec_znx_dft_sub_negate_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_sub_negate_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     fn vec_znx_dft_copy(
         module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1528,32 +1180,12 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         a_col: usize,
     );
 
-    /// [`Self::vec_znx_dft_copy`] on `cols` consecutive columns. Default body: `vec_znx_dft_copy_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_dft_copy_columns(
-        module: &Module<Self>,
-        cols: usize,
-        step: usize,
-        offset: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_copy_columns_derived::<Self, Rg>(module, cols, step, offset, res, res_col, a, a_col)
-    }
-
-    fn vec_znx_dft_zero(module: &Module<Self>, res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize);
-
-    /// [`Self::vec_znx_dft_zero`] on `cols` consecutive columns. Default body: `vec_znx_dft_zero_columns_derived`, one call per column.
-    fn vec_znx_dft_zero_columns(
+    fn vec_znx_dft_zero(
         module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_zero_columns_derived::<Self, Rg>(module, cols, res, res_col)
-    }
+    );
 
     /// Backend-specific automorphism plan of ring `Rg` (e.g. a precomputed plan for a
     /// floating-point FFT backend, a pure-permutation plan for an NTT backend), a
@@ -1564,37 +1196,26 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 
     fn vec_znx_dft_automorphism_with_plan(
         module: &Module<Self>,
-        plan: &Self::AutomorphismPlan,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::vec_znx_dft_automorphism_with_plan`] on `cols` consecutive columns. Default body: `vec_znx_dft_automorphism_columns_with_plan_derived`, one call per column.
-    fn vec_znx_dft_automorphism_columns_with_plan(
-        module: &Module<Self>,
         cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::vec_znx_dft_automorphism_columns_with_plan_derived::<Self, Rg>(module, cols, plan, res, res_col, a, a_col)
-    }
+    );
     /// `res[res_col] = automorphism(a[a_col])` for one `p`. Default body:
     /// `vec_znx_dft_automorphism_derived`, the plan built and dropped inside
     /// the call.
     fn vec_znx_dft_automorphism(
         module: &Module<Self>,
+        cols: usize,
         p: i64,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::oep::vec_znx_dft_automorphism_derived::<Self, Rg>(module, p, res, res_col, a, a_col)
+        crate::oep::vec_znx_dft_automorphism_derived::<Self, Rg>(module, cols, p, res, res_col, a, a_col)
     }
 
     /// Returns scratch bytes required for
@@ -1615,20 +1236,6 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_automorphism_add_with_plan(
         module: &Module<Self>,
-        plan: &Self::AutomorphismPlan,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::vec_znx_dft_automorphism_add_with_plan_derived::<Self, Rg>(module, plan, res, res_col, a, a_col, scratch)
-    }
-
-    /// [`Self::vec_znx_dft_automorphism_add_with_plan`] on `cols` consecutive columns. Default body: `vec_znx_dft_automorphism_columns_add_with_plan_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn vec_znx_dft_automorphism_columns_add_with_plan(
-        module: &Module<Self>,
         cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1637,7 +1244,7 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::vec_znx_dft_automorphism_columns_add_with_plan_derived::<Self, Rg>(
+        crate::oep::vec_znx_dft_automorphism_add_with_plan_derived::<Self, Rg>(
             module, cols, plan, res, res_col, a, a_col, scratch,
         )
     }
@@ -1651,43 +1258,21 @@ pub unsafe trait HalVecZnxDftImpl<Rg: Ring = Standard>: Backend + HalVecZnxBigIm
 pub unsafe trait HalSvpImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg> {
     fn svp_ppol_prepare(
         module: &Module<Self>,
-        res: &mut crate::layouts::SvpPPolBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &ScalarZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::svp_ppol_prepare`] on `cols` consecutive columns. Default body: `svp_ppol_prepare_columns_derived`, one call per column.
-    fn svp_ppol_prepare_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::svp_ppol_prepare_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     fn svp_ppol_copy(
         module: &Module<Self>,
-        res: &mut crate::layouts::SvpPPolBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::svp_ppol_copy`] on `cols` consecutive columns. Default body: `svp_ppol_copy_columns_derived`, one call per column.
-    fn svp_ppol_copy_columns(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
-    ) {
-        crate::oep::svp_ppol_copy_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col)
-    }
+    );
 
     /// Returns scratch bytes required for [`Self::svp_apply_dft`]. Default body:
     /// `svp_apply_dft_tmp_bytes_derived`, one `b_size`-limb `VecZnxDft` for the
@@ -1705,6 +1290,7 @@ pub unsafe trait HalSvpImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
     #[allow(clippy::too_many_arguments)]
     fn svp_apply_dft(
         module: &Module<Self>,
+        cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
@@ -1713,22 +1299,10 @@ pub unsafe trait HalSvpImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         b_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::svp_apply_dft_derived::<Self, Rg>(module, res, res_col, a, a_col, b, b_col, scratch)
+        crate::oep::svp_apply_dft_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, b, b_col, scratch)
     }
 
     fn svp_apply_dft_to_dft(
-        module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
-        b_col: usize,
-    );
-
-    /// [`Self::svp_apply_dft_to_dft`] on `cols` consecutive columns. Default body: `svp_apply_dft_to_dft_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn svp_apply_dft_to_dft_columns(
         module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1738,9 +1312,7 @@ pub unsafe trait HalSvpImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         a_step: usize,
         b: &crate::layouts::VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
-    ) {
-        crate::oep::svp_apply_dft_to_dft_columns_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, a_step, b, b_col)
-    }
+    );
 
     /// [`Self::svp_apply_dft_to_dft`] of every pair `i <= j` of `cols` consecutive columns of `a` and `b`, in row order.
     /// Default body: `svp_apply_dft_to_dft_pairs_derived`, one call per pair.
@@ -1762,24 +1334,13 @@ pub unsafe trait HalSvpImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
     /// the scratch-free signature does not carry, so the derived body cannot be used.
     fn svp_apply_dft_to_dft_assign(
         module: &Module<Self>,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
-        a_col: usize,
-    );
-
-    /// [`Self::svp_apply_dft_to_dft_assign`] on `cols` consecutive columns. Default body: `svp_apply_dft_to_dft_columns_assign_derived`, one call per column.
-    fn svp_apply_dft_to_dft_columns_assign(
-        module: &Module<Self>,
         cols: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &crate::layouts::SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
         a_step: usize,
-    ) {
-        crate::oep::svp_apply_dft_to_dft_columns_assign_derived::<Self, Rg>(module, cols, res, res_col, a, a_col, a_step)
-    }
+    );
 }
 
 /// Vector-matrix product family extension point.
@@ -1930,20 +1491,6 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
     #[allow(clippy::too_many_arguments)]
     fn cnv_by_const_apply(
         module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
-        b_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::cnv_by_const_apply`] on `cols` consecutive columns. Default body: `cnv_by_const_apply_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn cnv_by_const_apply_columns(
-        module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
@@ -1953,11 +1500,7 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         b: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::cnv_by_const_apply_columns_derived::<Self, Rg>(
-            module, cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch,
-        )
-    }
+    );
 
     /// Returns scratch bytes required for [`HalCnvImpl::cnv_by_const_apply_add`].
     fn cnv_by_const_apply_add_tmp_bytes(
@@ -1975,22 +1518,6 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
     #[allow(clippy::too_many_arguments)]
     fn cnv_by_const_apply_add(
         module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::VecZnxBackendRef<'_, Self, Rg>,
-        b_col: usize,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::cnv_by_const_apply_add_derived::<Self, Rg>(module, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
-    }
-
-    /// [`Self::cnv_by_const_apply_add`] on `cols` consecutive columns. Default body: `cnv_by_const_apply_columns_add_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn cnv_by_const_apply_columns_add(
-        module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
         res: &mut crate::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
@@ -2001,28 +1528,13 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         b_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::cnv_by_const_apply_columns_add_derived::<Self, Rg>(
+        crate::oep::cnv_by_const_apply_add_derived::<Self, Rg>(
             module, cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn cnv_apply_dft(
-        module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::CnvPVecLBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
-        b_col: usize,
-        b_galois: i64,
-        scratch: &mut ScratchArena<'_, Self>,
-    );
-
-    /// [`Self::cnv_apply_dft`] on `cols` consecutive columns. Default body: `cnv_apply_dft_columns_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn cnv_apply_dft_columns(
         module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
@@ -2035,11 +1547,7 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         b_step: usize,
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::cnv_apply_dft_columns_derived::<Self, Rg>(
-            module, cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch,
-        )
-    }
+    );
 
     /// Returns scratch bytes required for [`HalCnvImpl::cnv_apply_dft_add`].
     fn cnv_apply_dft_add_tmp_bytes(
@@ -2058,23 +1566,6 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
     #[allow(clippy::too_many_arguments)]
     fn cnv_apply_dft_add(
         module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        a: &crate::layouts::CnvPVecLBackendRef<'_, Self, Rg>,
-        a_col: usize,
-        b: &crate::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
-        b_col: usize,
-        b_galois: i64,
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::cnv_apply_dft_add_derived::<Self, Rg>(module, cnv_offset, res, res_col, a, a_col, b, b_col, b_galois, scratch)
-    }
-
-    /// [`Self::cnv_apply_dft_add`] on `cols` consecutive columns. Default body: `cnv_apply_dft_columns_add_derived`, one call per column.
-    #[allow(clippy::too_many_arguments)]
-    fn cnv_apply_dft_columns_add(
-        module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
@@ -2087,7 +1578,7 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::cnv_apply_dft_columns_add_derived::<Self, Rg>(
+        crate::oep::cnv_apply_dft_add_derived::<Self, Rg>(
             module, cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch,
         )
     }
@@ -2116,19 +1607,6 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
     /// accumulators live across terms.
     fn cnv_apply_dft_sum(
         module: &Module<Self>,
-        cnv_offset: usize,
-        res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
-        res_col: usize,
-        terms: &[crate::layouts::CnvDftAccTerm<'_, Self, Rg>],
-        scratch: &mut ScratchArena<'_, Self>,
-    ) {
-        crate::oep::cnv_apply_dft_sum_derived::<Self, Rg>(module, cnv_offset, res, res_col, terms, scratch)
-    }
-
-    /// [`Self::cnv_apply_dft_sum`] on `cols` consecutive columns, each term reading the next column of its left operand
-    /// for each column. Default body: `cnv_apply_dft_sum_columns_derived`, one call per column.
-    fn cnv_apply_dft_sum_columns(
-        module: &Module<Self>,
         cols: usize,
         cnv_offset: usize,
         res: &mut crate::layouts::VecZnxDftBackendMut<'_, Self, Rg>,
@@ -2136,7 +1614,7 @@ pub unsafe trait HalCnvImpl<Rg: Ring = Standard>: Backend + HalVecZnxDftImpl<Rg>
         terms: &mut [crate::layouts::CnvDftAccTerm<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::oep::cnv_apply_dft_sum_columns_derived::<Self, Rg>(module, cols, cnv_offset, res, res_col, terms, scratch)
+        crate::oep::cnv_apply_dft_sum_derived::<Self, Rg>(module, cols, cnv_offset, res, res_col, terms, scratch)
     }
 
     /// Returns scratch bytes required for [`Self::cnv_pairwise_apply_dft`].

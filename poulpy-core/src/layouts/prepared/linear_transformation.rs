@@ -396,7 +396,7 @@ pub(crate) fn glwe_accumulate_prepared_baby_steps_dft<BE, M, P, L: BabyStepOpera
             }
         })
         .collect();
-    module.cnv_apply_dft_sum_columns(cols, cnv_offset_hi, prod_dft, 0, &mut terms, scratch);
+    module.cnv_apply_dft_sum(cols, cnv_offset_hi, prod_dft, 0, &mut terms, scratch);
 }
 
 /// PROD block for one giant step from an *unprepared* matrix: identical to
@@ -454,9 +454,9 @@ fn glwe_accumulate_unprepared_baby_steps_dft<BE, M, P, L: BabyStepOperand<BE, Rg
         let (baby, diagonal) = (baby.to_backend_ref(), diagonal.to_backend_ref());
         let scratch = &mut scratch_1.borrow();
         if term_idx == 0 {
-            module.cnv_apply_dft_columns(cols, cnv_offset_hi, prod_dft, 0, &baby, 0, &diagonal, 0, 0, 1, scratch);
+            module.cnv_apply_dft(cols, cnv_offset_hi, prod_dft, 0, &baby, 0, &diagonal, 0, 0, 1, scratch);
         } else {
-            module.cnv_apply_dft_columns_add(cols, cnv_offset_hi, prod_dft, 0, &baby, 0, &diagonal, 0, 0, 1, scratch);
+            module.cnv_apply_dft_add(cols, cnv_offset_hi, prod_dft, 0, &baby, 0, &diagonal, 0, 0, 1, scratch);
         }
     }
 }

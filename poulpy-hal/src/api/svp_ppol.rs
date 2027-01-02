@@ -36,7 +36,7 @@ pub trait SvpPPolBytesOf {
 /// Preparation of a [`ScalarZnx`](crate::layouts::ScalarZnx) into an [`SvpPPol`](crate::layouts::SvpPPol).
 ///
 /// ```text
-/// op         svp_ppol_prepare(res, res_col, a, a_col)
+/// op         svp_ppol_prepare(cols, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col] reads as the polynomial a[a_col]; other columns of res are unchanged
@@ -47,27 +47,6 @@ pub trait SvpPPolBytesOf {
 pub trait SvpPPolPrepare<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col]` into `res[res_col]` in the prepared representation.
     fn svp_ppol_prepare(
-        &self,
-        res: &mut SvpPPolBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &ScalarZnxBackendRef<'_, B, Rg>,
-        a_col: usize,
-    );
-
-    /// Prepares `cols` consecutive polynomials of `a` into `res`.
-    ///
-    /// ```text
-    /// op         svp_ppol_prepare_columns(cols, res, res_col, a, a_col)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition svp_ppol_prepare(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
-    /// domain     as for svp_ppol_prepare at every c; res_col + c < res.cols(), a_col + c < a.cols()
-    /// ensures    cols = 0 changes nothing
-    /// fallback   default body: svp_ppol_prepare on each column in increasing order
-    /// override   allowed, bit-exact
-    /// test       test_svp_columns
-    /// ```
-    fn svp_ppol_prepare_columns(
         &self,
         cols: usize,
         res: &mut SvpPPolBackendMut<'_, B, Rg>,
@@ -80,7 +59,7 @@ pub trait SvpPPolPrepare<B: Backend, Rg: Ring = Standard> {
 /// Copy of one prepared scalar polynomial column into another.
 ///
 /// ```text
-/// op         svp_ppol_copy(res, res_col, a, a_col)
+/// op         svp_ppol_copy(cols, res, res_col, a, a_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition res[res_col] reads as the polynomial a[a_col]; other columns of res are unchanged
@@ -91,27 +70,6 @@ pub trait SvpPPolPrepare<B: Backend, Rg: Ring = Standard> {
 pub trait SvpPPolCopy<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col]` into `res[res_col]`.
     fn svp_ppol_copy(
-        &self,
-        res: &mut SvpPPolBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &SvpPPolBackendRef<'_, B, Rg>,
-        a_col: usize,
-    );
-
-    /// Copies `cols` consecutive prepared polynomials of `a` into `res`.
-    ///
-    /// ```text
-    /// op         svp_ppol_copy_columns(cols, res, res_col, a, a_col)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition svp_ppol_copy(res, res_col + c, a, a_col + c) for c = 0, 1, ..., cols - 1
-    /// domain     as for svp_ppol_copy at every c; res_col + c < res.cols(), a_col + c < a.cols()
-    /// ensures    cols = 0 changes nothing
-    /// fallback   default body: svp_ppol_copy on each column in increasing order
-    /// override   allowed, bit-exact
-    /// test       test_svp_columns
-    /// ```
-    fn svp_ppol_copy_columns(
         &self,
         cols: usize,
         res: &mut SvpPPolBackendMut<'_, B, Rg>,
@@ -139,7 +97,7 @@ pub trait SvpApplyDftTmpBytes {
 /// Product of a prepared scalar polynomial by a coefficient-domain vector, into the DFT domain.
 ///
 /// ```text
-/// op         svp_apply_dft(res, res_col, a, a_col, b, b_col, scratch)
+/// op         svp_apply_dft(cols, res, res_col, a, a_col, b, b_col, scratch)
 /// class      derived
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = a[a_col] * b[b_col,j] in R_N; other columns of res are unchanged
@@ -155,6 +113,7 @@ pub trait SvpApplyDft<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn svp_apply_dft(
         &self,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, B, Rg>,
@@ -168,7 +127,7 @@ pub trait SvpApplyDft<B: Backend, Rg: Ring = Standard> {
 /// Product of a prepared scalar polynomial by a DFT-domain vector, in the DFT domain.
 ///
 /// ```text
-/// op         svp_apply_dft_to_dft(res, res_col, a, a_col, b, b_col)
+/// op         svp_apply_dft_to_dft(cols, res, res_col, a, a_col, a_step, b, b_col)
 /// class      basis
 /// mutation   out-of-place
 /// definition idft(res)[res_col,j] = a[a_col] * idft(b)[b_col,j] in R_N; other columns of res are unchanged
@@ -178,31 +137,8 @@ pub trait SvpApplyDft<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait SvpApplyDftToDft<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[a_col] * b[b_col]` into `res[res_col]`, zeroing the limbs from `b.size()` on.
-    fn svp_apply_dft_to_dft(
-        &self,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &SvpPPolBackendRef<'_, B, Rg>,
-        a_col: usize,
-        b: &VecZnxDftBackendRef<'_, B, Rg>,
-        b_col: usize,
-    );
-
-    /// Writes the products of `cols` consecutive columns of `b` by the prepared polynomials `a_step` columns apart from `a_col` into `res`: one polynomial for every column with `a_step = 0`.
-    ///
-    /// ```text
-    /// op         svp_apply_dft_to_dft_columns(cols, res, res_col, a, a_col, a_step, b, b_col)
-    /// class      derived
-    /// mutation   out-of-place
-    /// definition svp_apply_dft_to_dft(res, res_col + c, a, a_col + c * a_step, b, b_col + c) for c = 0, 1, ..., cols - 1
-    /// domain     as for svp_apply_dft_to_dft at every c; res_col + c < res.cols(), a_col + c * a_step < a.cols(), b_col + c < b.cols()
-    /// ensures    cols = 0 changes nothing
-    /// fallback   default body: svp_apply_dft_to_dft on each column in increasing order
-    /// override   allowed, bit-exact
-    /// test       test_svp_columns
-    /// ```
     #[allow(clippy::too_many_arguments)]
-    fn svp_apply_dft_to_dft_columns(
+    fn svp_apply_dft_to_dft(
         &self,
         cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,
@@ -220,7 +156,7 @@ pub trait SvpApplyDftToDft<B: Backend, Rg: Ring = Standard> {
     /// op         svp_apply_dft_to_dft_pairs(cols, res, res_col, a, a_col, b, b_col)
     /// class      derived
     /// mutation   out-of-place
-    /// definition svp_apply_dft_to_dft(res, res_col + c, a, a_col + j, b, b_col + i) for every pair (i, j), 0 <= i <= j < cols, of rank c in the order (0,0), (0,1), ..., (1,1), ...
+    /// definition svp_apply_dft_to_dft(1, res, res_col + c, a, a_col + j, 1, b, b_col + i) for every pair (i, j), 0 <= i <= j < cols, of rank c in the order (0,0), (0,1), ..., (1,1), ...
     /// domain     as for svp_apply_dft_to_dft at every pair; res_col + c < res.cols(), a_col + j < a.cols(), b_col + i < b.cols()
     /// ensures    cols = 0 changes nothing
     /// fallback   default body: the calls of the definition
@@ -243,7 +179,7 @@ pub trait SvpApplyDftToDft<B: Backend, Rg: Ring = Standard> {
 /// In-place product of a DFT-domain vector by a prepared scalar polynomial.
 ///
 /// ```text
-/// op         svp_apply_dft_to_dft_assign(res, res_col, a, a_col)
+/// op         svp_apply_dft_to_dft_assign(cols, res, res_col, a, a_col, a_step)
 /// class      variant
 /// mutation   in-place
 /// definition idft(res)[res_col,j] = a[a_col] * idft(old(res))[res_col,j] in R_N; other columns of res are unchanged
@@ -254,27 +190,6 @@ pub trait SvpApplyDftToDft<B: Backend, Rg: Ring = Standard> {
 pub trait SvpApplyDftToDftAssign<B: Backend, Rg: Ring = Standard> {
     /// Multiplies every limb of `res[res_col]` by `a[a_col]`.
     fn svp_apply_dft_to_dft_assign(
-        &self,
-        res: &mut VecZnxDftBackendMut<'_, B, Rg>,
-        res_col: usize,
-        a: &SvpPPolBackendRef<'_, B, Rg>,
-        a_col: usize,
-    );
-
-    /// Multiplies `cols` consecutive columns of `res` by the prepared polynomials `a_step` columns apart from `a_col`: one polynomial for every column with `a_step = 0`.
-    ///
-    /// ```text
-    /// op         svp_apply_dft_to_dft_columns_assign(cols, res, res_col, a, a_col, a_step)
-    /// class      derived
-    /// mutation   in-place
-    /// definition svp_apply_dft_to_dft_assign(res, res_col + c, a, a_col + c * a_step) for c = 0, 1, ..., cols - 1
-    /// domain     as for svp_apply_dft_to_dft_assign at every c; res_col + c < res.cols(), a_col + c * a_step < a.cols()
-    /// ensures    cols = 0 changes nothing
-    /// fallback   default body: svp_apply_dft_to_dft_assign on each column in increasing order
-    /// override   allowed, bit-exact
-    /// test       test_svp_columns
-    /// ```
-    fn svp_apply_dft_to_dft_columns_assign(
         &self,
         cols: usize,
         res: &mut VecZnxDftBackendMut<'_, B, Rg>,

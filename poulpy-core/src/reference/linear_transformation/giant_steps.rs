@@ -366,7 +366,7 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
         let batch = products.batch(module).min(giant_keys.len());
         let (mut prods, scratch_phase) = scratch.take_vec_znx_dft_slice_scratch(res.n().as_usize(), batch, cols, prod_size);
         let (mut lazy_acc_dft, mut scratch_phase) = scratch_phase.take_vec_znx_dft_scratch(res.n().as_usize(), cols, lazy_size);
-        module.vec_znx_dft_zero_columns(cols, &mut lazy_acc_dft, 0);
+        module.vec_znx_dft_zero(cols, &mut lazy_acc_dft, 0);
 
         let mut res_initialized = false;
         let mut prods: Vec<VecZnxDftBackendMut<'_, BE, Rg>> = prods.iter_mut().map(|prod| prod.to_backend_mut()).collect();
@@ -440,7 +440,7 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
         // The accumulator is read no more: one inverse transform and normalization per column.
         let mut res_backend = res.to_backend_mut();
         let mut lazy_acc_dft = lazy_acc_dft.to_backend_mut();
-        module.vec_znx_idft_normalize_columns(
+        module.vec_znx_idft_normalize(
             cols,
             &mut res_backend.data,
             res_base2k.as_usize(),
@@ -476,8 +476,8 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
             );
             let mut acc_backend = fallback_acc.to_backend_mut();
             let prod_dft_ref = poulpy_hal::layouts::vec_znx_dft_backend_ref_from_mut(&prod_dft_backend);
-            module.vec_znx_idft_apply_columns(cols, &mut prod_big, 0, &prod_dft_ref, 0, &mut scratch_phase.borrow());
-            module.vec_znx_big_normalize_columns(
+            module.vec_znx_idft_apply(cols, &mut prod_big, 0, &prod_dft_ref, 0, &mut scratch_phase.borrow());
+            module.vec_znx_big_normalize(
                 cols,
                 &mut acc_backend.data,
                 res_base2k.as_usize(),
@@ -505,7 +505,7 @@ pub(super) fn glwe_eval_giant_steps<BE, R, P, H, L: BabyStepOperand<BE, Rg>, Rg:
     }
 
     let mut res_backend = res.to_backend_mut();
-    module.vec_znx_normalize_columns_assign(
+    module.vec_znx_normalize_assign(
         cols,
         res_base2k.as_usize(),
         res_k,
@@ -623,7 +623,7 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
         for (prod, leaf) in prods.iter_mut().zip(leaves.iter_mut()) {
             let mut leaf_backend = leaf.to_backend_mut();
             let mut prod_backend = prod.to_backend_mut();
-            module.vec_znx_idft_normalize_columns(
+            module.vec_znx_idft_normalize(
                 cols,
                 &mut leaf_backend.data,
                 res_base2k.as_usize(),
@@ -756,7 +756,7 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
         for (leaf, view) in full.iter_mut().enumerate() {
             if zero_tail[leaf] {
                 let mut tail = view.with_limb_range_mut(prod_size, node_size);
-                module.vec_znx_dft_zero_columns(cols, &mut tail, 0);
+                module.vec_znx_dft_zero(cols, &mut tail, 0);
             }
         }
     }
@@ -812,7 +812,7 @@ fn glwe_eval_giant_tree<BE, R, H, Rg: Ring>(
     let mut res_backend = res.to_backend_mut();
     let mut root_node = slots[root].take().expect("the root is held");
     let mut root_view = root_node.with_limb_range_mut(0, held[root]);
-    module.vec_znx_idft_normalize_columns(
+    module.vec_znx_idft_normalize(
         cols,
         &mut res_backend.data,
         res_base2k.as_usize(),

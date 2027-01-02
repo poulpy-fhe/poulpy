@@ -162,7 +162,7 @@ pub fn vec_znx_big_add_noise_portable<P: PRNG, R, BE, Rg: Ring>(
     R: VecZnxBigToBackendMut<BE, Rg>,
 {
     let mut res = res.to_backend_mut();
-    noise.check_add(module.n(), base2k, k, &res, res_col);
+    noise.check_add(module.n(), 1, base2k, k, &res, res_col);
     add_noise_portable::<P, _>(base2k, k, &mut res, res_col, noise, seed);
 }
 

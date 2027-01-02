@@ -97,12 +97,14 @@ where
     bencher.iter(|| {
         let mut c_dft_backend = c_dft.to_backend_mut();
         module.cnv_apply_dft(
+            1,
             0,
             &mut c_dft_backend,
             0,
             &a_prep.to_backend_ref(),
             0,
             &b_prep.to_backend_ref(),
+            0,
             0,
             b_galois,
             &mut scratch.borrow(),
@@ -157,12 +159,14 @@ where
     {
         let mut c_dft_backend = c_dft.to_backend_mut();
         module.cnv_apply_dft(
+            1,
             0,
             &mut c_dft_backend,
             0,
             &a_prep.to_backend_ref(),
             0,
             &b_prep.to_backend_ref(),
+            0,
             0,
             1,
             &mut scratch.borrow(),
@@ -172,12 +176,14 @@ where
     bencher.iter(|| {
         let mut c_dft_backend = c_dft.to_backend_mut();
         module.cnv_apply_dft_add(
+            1,
             0,
             &mut c_dft_backend,
             0,
             &a_prep.to_backend_ref(),
             0,
             &b_prep.to_backend_ref(),
+            0,
             0,
             1,
             &mut scratch.borrow(),
@@ -222,7 +228,7 @@ where
     let mut scratch: ScratchOwned<BE> =
         ScratchOwned::alloc(module.cnv_apply_dft_sum_tmp_bytes(0, c_size, sweep.size, sweep.size));
 
-    let terms: Vec<CnvDftAccTerm<'_, BE>> = (0..SUM_TERMS)
+    let mut terms: Vec<CnvDftAccTerm<'_, BE>> = (0..SUM_TERMS)
         .map(|t| CnvDftAccTerm {
             a: a_prep.to_backend_ref(),
             a_col: t,
@@ -234,7 +240,7 @@ where
 
     bencher.iter(|| {
         let mut c_dft_backend = c_dft.to_backend_mut();
-        module.cnv_apply_dft_sum(0, &mut c_dft_backend, 0, &terms, &mut scratch.borrow());
+        module.cnv_apply_dft_sum(1, 0, &mut c_dft_backend, 0, &mut terms, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -306,7 +312,17 @@ where
         let mut c_big_backend = c_big.to_backend_mut();
         let a_backend = vec_znx_backend_ref::<BE, Standard>(&a);
         let b_backend = vec_znx_backend_ref::<BE, Standard>(&b);
-        module.cnv_by_const_apply(0, &mut c_big_backend, 0, &a_backend, 0, &b_backend, 0, &mut scratch.borrow());
+        module.cnv_by_const_apply(
+            1,
+            0,
+            &mut c_big_backend,
+            0,
+            &a_backend,
+            0,
+            &b_backend,
+            0,
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });
@@ -338,7 +354,17 @@ where
         let mut c_big_backend = c_big.to_backend_mut();
         let a_backend = vec_znx_backend_ref::<BE, Standard>(&a);
         let b_backend = vec_znx_backend_ref::<BE, Standard>(&b);
-        module.cnv_by_const_apply_add(0, &mut c_big_backend, 0, &a_backend, 0, &b_backend, 0, &mut scratch.borrow());
+        module.cnv_by_const_apply_add(
+            1,
+            0,
+            &mut c_big_backend,
+            0,
+            &a_backend,
+            0,
+            &b_backend,
+            0,
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });

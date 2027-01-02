@@ -81,9 +81,8 @@ unsafe impl poulpy_core::oep::GLWECIConversionImpl for OverrideBackend {
         let a = a.to_backend_ref();
         {
             let mut view = res.to_backend_mut();
-            for col in 0..=a.rank().as_usize() {
-                poulpy_hal::api::VecZnxSwitchRing::vec_znx_switch_ring(module, view.data_mut(), col, a.data(), col);
-            }
+            let cols = a.rank().as_usize() + 1;
+            poulpy_hal::api::VecZnxSwitchRing::vec_znx_switch_ring(module, cols, view.data_mut(), 0, a.data(), 0);
         }
         res.set_canonical(a.is_canonical());
     }

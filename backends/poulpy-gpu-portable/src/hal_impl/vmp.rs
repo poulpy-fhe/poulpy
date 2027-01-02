@@ -375,12 +375,8 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalVmpImpl<R> for NTT4x30Gpu<RT> {
                     all.size,
                 );
             } else {
-                for col in 0..first {
-                    Self::vec_znx_dft_zero(module, &mut a_dft, col);
-                }
-                for col in 0..shared {
-                    Self::vec_znx_dft_apply(module, 1, 0, &mut a_dft, first + col, a, skipped + col);
-                }
+                Self::vec_znx_dft_zero(module, first, &mut a_dft, 0);
+                Self::vec_znx_dft_apply(module, shared, 1, 0, &mut a_dft, first, a, skipped);
             }
         }
         let mut res = res.to_backend_mut();

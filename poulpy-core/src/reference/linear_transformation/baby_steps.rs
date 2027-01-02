@@ -642,7 +642,7 @@ fn glwe_prepare_baby_steps_doubling<'h, BE, H, L, Rg: Ring>(
         for (normalized, &(_, target)) in normalized.iter().zip(pairs) {
             let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(normalized);
             let mut target = rotated[index(target)].to_backend_mut();
-            module.vec_znx_automorphism_columns(cols, key.p, &mut target.data, 0, &normalized, 0);
+            module.vec_znx_automorphism(cols, key.p, &mut target.data, 0, &normalized, 0);
         }
     }
     // The prepared cache, a task per baby step on a parallel executor, in the cache's order.

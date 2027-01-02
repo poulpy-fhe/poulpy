@@ -187,6 +187,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
             k: (k as u32 - 1).into(),
         });
         module.vec_znx_fill_uniform_source(
+            1,
             base2k,
             pt.k().as_usize(),
             &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(&mut pt.data),
@@ -260,6 +261,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         let mut mask = module.glwe_mask_alloc_from_infos(&infos);
         for j in 0..rank {
             module.vec_znx_copy(
+                1,
                 &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(mask.data_mut()),
                 j,
                 &poulpy_hal::test_suite::vec_znx_backend_ref::<B, Rg>(out.data()),
@@ -277,6 +279,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
         }));
         assert!(rejected.is_err(), "glwe_mask_inner_product accepted an unnormalized mask");
         module.vec_znx_add_assign(
+            1,
             &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(&mut phase.data),
             0,
             &poulpy_hal::test_suite::vec_znx_backend_ref::<B, Rg>(out.data()),
@@ -312,6 +315,7 @@ pub fn test_glwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encrypti
                 k: TorusPrecision(pk_infos.k.0 + base2k as u32),
             });
             module.vec_znx_fill_uniform_source(
+                1,
                 base2k,
                 wide_pt.k().as_usize(),
                 &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Rg>(&mut wide_pt.data),
@@ -472,6 +476,7 @@ pub fn test_lwe_matrix_decrypt_parity<BR, BT>(
             k: (k as u32 - 1).into(),
         });
         module.vec_znx_fill_uniform_source(
+            1,
             base2k,
             pt.k().as_usize(),
             &mut poulpy_hal::test_suite::vec_znx_backend_mut::<B, Standard>(&mut pt.data),
@@ -579,7 +584,7 @@ pub fn test_lwe_encryption_parity<BR: EncryptionParityBackend<Rg>, BT: Encryptio
         let mut pt = module.lwe_plaintext_alloc(base2k.into(), k.into());
         {
             let mut view = LWEPlaintextToBackendMut::<B, Rg>::to_backend_mut(&mut pt);
-            module.vec_znx_fill_uniform_source(base2k, k, &mut view.data, 0, &mut module.source([89; 32]));
+            module.vec_znx_fill_uniform_source(1, base2k, k, &mut view.data, 0, &mut module.source([89; 32]));
         }
         let mut out = module.lwe_alloc_from_infos(&infos);
         let mut e = module.source([97; 32]);

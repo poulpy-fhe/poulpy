@@ -152,7 +152,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             let mut tmp_res_big = tmp_res_big;
             module.glwe_external_product_dft(&mut res_dft, &tmp_c, s, &mut scratch_6.borrow());
             let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-            module.vec_znx_idft_apply_columns(cols, &mut tmp_res_big, 0, &res_dft_ref, 0, &mut scratch_6.borrow());
+            module.vec_znx_idft_apply(cols, &mut tmp_res_big, 0, &res_dft_ref, 0, &mut scratch_6.borrow());
             (res_big, scratch_norm) = (tmp_res_big, scratch_6);
         }
 
@@ -162,7 +162,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         res_b.set_canonical(true);
         let mut res_a_backend = res_a.to_backend_mut();
 
-        module.vec_znx_big_add_small_columns(
+        module.vec_znx_big_add_small(
             cols,
             &mut res_big_tmp,
             0,
@@ -171,7 +171,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             &vec_znx_backend_ref_from_mut::<BE, Standard>(a_prev.data()),
             0,
         );
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             res_a_backend.data_mut(),
             res_base2k,
@@ -186,7 +186,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         );
 
         let mut res_b_backend = res_b.to_backend_mut();
-        module.vec_znx_big_sub_small_a_columns(
+        module.vec_znx_big_sub_small_a(
             cols,
             &mut res_big_tmp,
             0,
@@ -195,7 +195,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             &res_big_ref,
             0,
         );
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             res_b_backend.data_mut(),
             res_base2k,
@@ -238,7 +238,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             let mut tmp_res_big = tmp_res_big;
             module.glwe_external_product_dft(&mut res_dft, &tmp_c, s, &mut scratch_6.borrow());
             let res_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-            module.vec_znx_idft_apply_columns(cols, &mut tmp_res_big, 0, &res_dft_ref, 0, &mut scratch_6.borrow());
+            module.vec_znx_idft_apply(cols, &mut tmp_res_big, 0, &res_dft_ref, 0, &mut scratch_6.borrow());
             (res_big, scratch_norm) = (tmp_res_big, scratch_6);
         }
 
@@ -248,7 +248,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         res_b.set_canonical(true);
         let mut res_a_backend = res_a.to_backend_mut();
 
-        module.vec_znx_big_add_small_columns(
+        module.vec_znx_big_add_small(
             cols,
             &mut res_big_tmp,
             0,
@@ -257,7 +257,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             &vec_znx_backend_ref_from_mut::<BE, Standard>(tmp_a.data()),
             0,
         );
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             res_a_backend.data_mut(),
             res_base2k,
@@ -272,7 +272,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
         );
 
         let mut res_b_backend = res_b.to_backend_mut();
-        module.vec_znx_big_sub_small_a_columns(
+        module.vec_znx_big_sub_small_a(
             cols,
             &mut res_big_tmp,
             0,
@@ -281,7 +281,7 @@ pub fn glwe_cswap_assign_reference<BE, A, B>(
             &res_big_ref,
             0,
         );
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             res_b_backend.data_mut(),
             res_base2k,

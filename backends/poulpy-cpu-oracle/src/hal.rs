@@ -84,30 +84,37 @@ fn fill_uniform<P: PRNG>(base2k: usize, k: usize, res: &mut impl ZnxViewMut<Scal
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalScalarZnxImpl<Rg> for Oracle<F> {
     fn scalar_znx_fill_distribution(
         module: &Module<Self>,
+        cols: usize,
         res: &mut ScalarZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         dist: Distribution,
-        seed: &PrivateSeed,
+        source: &mut Source,
     ) {
-        match module.sampling_prngs().secret {
-            PRNGId::ChaCha8 => {
-                <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+        dist.check_fill(cols, res, res_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            let seed = &source.new_private_seed();
+            match module.sampling_prngs().secret {
+                PRNGId::ChaCha8 => {
+                    <Self as HalSamplingImpl<ChaCha8, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+                }
+                #[cfg(not(feature = "enable-poseidon2"))]
+                id @ PRNGId::Poseidon2 => refuse_prng(id),
+                #[cfg(feature = "enable-poseidon2")]
+                PRNGId::Poseidon2 => {
+                    <Self as HalSamplingImpl<Poseidon2, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
+                }
             }
-            #[cfg(not(feature = "enable-poseidon2"))]
-            id @ PRNGId::Poseidon2 => refuse_prng(id),
-            #[cfg(feature = "enable-poseidon2")]
-            PRNGId::Poseidon2 => {
-                <Self as HalSamplingImpl<Poseidon2, Rg>>::scalar_znx_fill_distribution(module, res, res_col, dist, seed)
-            }
-        }
+        });
     }
 }
 
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalMatZnxImpl<Rg> for Oracle<F> {}
 
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
-    fn vec_znx_zero(_module: &Module<Self>, res: &mut VecZnxBackendMut<'_, Self, Rg>, res_col: usize) {
-        apply(res, res_col, |_| 0);
+    fn vec_znx_zero(_module: &Module<Self>, cols: usize, res: &mut VecZnxBackendMut<'_, Self, Rg>, res_col: usize) {
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            apply(res, res_col, |_| 0);
+        });
     }
 
     fn vec_znx_normalize_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -116,6 +123,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
 
     fn vec_znx_normalize(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -126,7 +134,9 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col);
+        });
     }
 
     fn vec_znx_gadget_decompose_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -135,6 +145,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
 
     fn vec_znx_gadget_decompose(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -143,11 +154,14 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         k_digit: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        crate::normalize::gadget_decompose(res, res_col, a, a_col, base2k, k_digit);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::normalize::gadget_decompose(res, res_col, a, a_col, base2k, k_digit);
+        });
     }
 
     fn vec_znx_normalize_assign(
         _module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         a_offset: i64,
@@ -155,11 +169,14 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        normalize_assign(a, base2k, k, a_offset, a_col);
+        poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+            normalize_assign(a, base2k, k, a_offset, a_col);
+        });
     }
 
     fn vec_znx_add(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -167,24 +184,34 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         b: &VecZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        let n = res.n();
-        with_vec_znx::<Self, _, Rg>(a, n, |a| {
-            with_vec_znx::<Self, _, Rg>(b, n, |b| zip(res, res_col, a, a_col, b, b_col, i64::add, |x| x, |y| y))
-        });
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let n = res.n();
+                with_vec_znx::<Self, _, Rg>(a, n, |a| {
+                    with_vec_znx::<Self, _, Rg>(b, n, |b| zip(res, res_col, a, a_col, b, b_col, i64::add, |x| x, |y| y))
+                });
+            },
+        );
     }
 
     fn vec_znx_add_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, i64::add, |r| r));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, i64::add, |r| r));
+        });
     }
 
     fn vec_znx_sub(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -192,58 +219,78 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
         b: &VecZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        let n = res.n();
-        with_vec_znx::<Self, _, Rg>(a, n, |a| {
-            with_vec_znx::<Self, _, Rg>(b, n, |b| zip(res, res_col, a, a_col, b, b_col, i64::sub, |x| x, i64::neg))
-        });
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let n = res.n();
+                with_vec_znx::<Self, _, Rg>(a, n, |a| {
+                    with_vec_znx::<Self, _, Rg>(b, n, |b| zip(res, res_col, a, a_col, b, b_col, i64::sub, |x| x, i64::neg))
+                });
+            },
+        );
     }
 
     fn vec_znx_sub_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, i64::sub, |r| r));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, i64::sub, |r| r));
+        });
     }
 
     fn vec_znx_sub_negate_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| x.sub(r), i64::neg));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| x.sub(r), i64::neg));
+        });
     }
 
     fn vec_znx_negate(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        map(res, res_col, a, a_col, i64::neg);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            map(res, res_col, a, a_col, i64::neg);
+        });
     }
 
-    fn vec_znx_negate_assign(_module: &Module<Self>, a: &mut VecZnxBackendMut<'_, Self, Rg>, a_col: usize) {
-        apply(a, a_col, i64::neg);
+    fn vec_znx_negate_assign(_module: &Module<Self>, cols: usize, a: &mut VecZnxBackendMut<'_, Self, Rg>, a_col: usize) {
+        poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+            apply(a, a_col, i64::neg);
+        });
     }
 
     fn vec_znx_automorphism(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_dense(res, "vec_znx_automorphism");
-        assert_dense(a, "vec_znx_automorphism");
-        assert_eq!(res.n(), a.n());
-        map_poly(res, res_col, a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_automorphism");
+            assert_dense(a, "vec_znx_automorphism");
+            assert_eq!(res.n(), a.n());
+            map_poly(res, res_col, a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        });
     }
 
     fn vec_znx_automorphism_assign_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -252,75 +299,92 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
 
     fn vec_znx_automorphism_assign(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_dense(res, "vec_znx_automorphism_assign");
-        apply_poly(res, res_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            assert_dense(res, "vec_znx_automorphism_assign");
+            apply_poly(res, res_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        });
     }
 
     fn vec_znx_switch_ring(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_dense(res, "vec_znx_switch_ring");
-        assert_dense(a, "vec_znx_switch_ring");
-        map_poly(res, res_col, a, a_col, switch_ring);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_switch_ring");
+            assert_dense(a, "vec_znx_switch_ring");
+            map_poly(res, res_col, a, a_col, switch_ring);
+        });
     }
 
     fn vec_znx_copy(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        map(res, res_col, a, a_col, |x| x);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            map(res, res_col, a, a_col, |x| x);
+        });
     }
 
     fn vec_znx_fill_uniform_source(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         source: &mut Source,
     ) {
-        check_fill_uniform(base2k, k, res, res_col);
-        match module.uniform_prng(source) {
-            PRNGId::ChaCha8 => fill_uniform::<ChaCha8>(base2k, k, res, res_col, &source.new_private_seed()),
-            #[cfg(not(feature = "enable-poseidon2"))]
-            id @ PRNGId::Poseidon2 => refuse_prng(id),
-            #[cfg(feature = "enable-poseidon2")]
-            PRNGId::Poseidon2 => fill_uniform::<Poseidon2>(base2k, k, res, res_col, &source.new_private_seed()),
-        }
+        check_fill_uniform(cols, base2k, k, res, res_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            match module.uniform_prng(source) {
+                PRNGId::ChaCha8 => fill_uniform::<ChaCha8>(base2k, k, res, res_col, &source.new_private_seed()),
+                #[cfg(not(feature = "enable-poseidon2"))]
+                id @ PRNGId::Poseidon2 => refuse_prng(id),
+                #[cfg(feature = "enable-poseidon2")]
+                PRNGId::Poseidon2 => fill_uniform::<Poseidon2>(base2k, k, res, res_col, &source.new_private_seed()),
+            }
+        });
     }
 
     fn vec_znx_add_noise(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &PrivateSeed,
+        source: &mut Source,
     ) {
-        match module.sampling_prngs().noise {
-            PRNGId::ChaCha8 => {
-                <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+        noise.check_add(module.n(), cols, base2k, k, res, res_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            let seed = &source.new_private_seed();
+            match module.sampling_prngs().noise {
+                PRNGId::ChaCha8 => {
+                    <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+                }
+                #[cfg(not(feature = "enable-poseidon2"))]
+                id @ PRNGId::Poseidon2 => refuse_prng(id),
+                #[cfg(feature = "enable-poseidon2")]
+                PRNGId::Poseidon2 => {
+                    <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
+                }
             }
-            #[cfg(not(feature = "enable-poseidon2"))]
-            id @ PRNGId::Poseidon2 => refuse_prng(id),
-            #[cfg(feature = "enable-poseidon2")]
-            PRNGId::Poseidon2 => {
-                <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_add_noise(module, base2k, k, res, res_col, noise, seed)
-            }
-        }
+        });
     }
 }
 
@@ -330,16 +394,19 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxImpl<Rg> for Oracle<F> {
 unsafe impl<F: DFTFamily> HalVecZnxMonomialImpl for Oracle<F> {
     fn vec_znx_rotate(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self>,
         a_col: usize,
     ) {
-        assert_dense(res, "vec_znx_rotate");
-        assert_dense(a, "vec_znx_rotate");
-        assert_eq!(res.n(), a.n());
-        map_poly(res, res_col, a, a_col, |r, x| rotate(k, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_rotate");
+            assert_dense(a, "vec_znx_rotate");
+            assert_eq!(res.n(), a.n());
+            map_poly(res, res_col, a, a_col, |r, x| rotate(k, r, x));
+        });
     }
 
     fn vec_znx_rotate_assign_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -348,13 +415,16 @@ unsafe impl<F: DFTFamily> HalVecZnxMonomialImpl for Oracle<F> {
 
     fn vec_znx_rotate_assign(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         a: &mut VecZnxBackendMut<'_, Self>,
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_dense(a, "vec_znx_rotate_assign");
-        apply_poly(a, a_col, |r, x| rotate(k, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+            assert_dense(a, "vec_znx_rotate_assign");
+            apply_poly(a, a_col, |r, x| rotate(k, r, x));
+        });
     }
 
     fn vec_znx_mul_xp_minus_one_assign_tmp_bytes(_module: &Module<Self>, _size: usize) -> usize {
@@ -363,31 +433,38 @@ unsafe impl<F: DFTFamily> HalVecZnxMonomialImpl for Oracle<F> {
 
     fn vec_znx_mul_xp_minus_one_assign(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_dense(res, "vec_znx_mul_xp_minus_one_assign");
-        apply_poly(res, res_col, |r, x| {
-            rotate(k, r, x);
-            (0..r.len()).for_each(|i| r[i] = r[i].wrapping_sub(x[i]));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            assert_dense(res, "vec_znx_mul_xp_minus_one_assign");
+            apply_poly(res, res_col, |r, x| {
+                rotate(k, r, x);
+                (0..r.len()).for_each(|i| r[i] = r[i].wrapping_sub(x[i]));
+            });
         });
     }
 }
 
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
     fn vec_znx_big_from_small(
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| map(res, res_col, a, a_col, F::Big::from));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| map(res, res_col, a, a_col, F::Big::from));
+        });
     }
 
     fn vec_znx_big_add(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
@@ -395,34 +472,47 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         b: &VecZnxBigBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        let n = res.n();
-        with_vec_znx_big::<Self, _, Rg>(a, n, |a| {
-            with_vec_znx_big::<Self, _, Rg>(b, n, |b| zip(res, res_col, a, a_col, b, b_col, F::Big::add, |x| x, |y| y))
-        });
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let n = res.n();
+                with_vec_znx_big::<Self, _, Rg>(a, n, |a| {
+                    with_vec_znx_big::<Self, _, Rg>(b, n, |b| zip(res, res_col, a, a_col, b, b_col, F::Big::add, |x| x, |y| y))
+                });
+            },
+        );
     }
 
     fn vec_znx_big_add_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx_big::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, F::Big::add, |r| r));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx_big::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, F::Big::add, |r| r));
+        });
     }
 
     fn vec_znx_big_add_small_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| r.add(x.into()), |r| r));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| r.add(x.into()), |r| r));
+        });
     }
 
     fn vec_znx_big_sub(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
@@ -430,71 +520,92 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         b: &VecZnxBigBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        let n = res.n();
-        with_vec_znx_big::<Self, _, Rg>(a, n, |a| {
-            with_vec_znx_big::<Self, _, Rg>(b, n, |b| {
-                zip(res, res_col, a, a_col, b, b_col, F::Big::sub, |x| x, F::Big::neg)
-            })
-        });
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let n = res.n();
+                with_vec_znx_big::<Self, _, Rg>(a, n, |a| {
+                    with_vec_znx_big::<Self, _, Rg>(b, n, |b| {
+                        zip(res, res_col, a, a_col, b, b_col, F::Big::sub, |x| x, F::Big::neg)
+                    })
+                });
+            },
+        );
     }
 
     fn vec_znx_big_sub_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx_big::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, F::Big::sub, |r| r));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx_big::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, F::Big::sub, |r| r));
+        });
     }
 
     fn vec_znx_big_sub_negate_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx_big::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| x.sub(r), F::Big::neg));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx_big::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| x.sub(r), F::Big::neg));
+        });
     }
 
     fn vec_znx_big_sub_small_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| r.sub(x.into()), |r| r));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| update(res, res_col, a, a_col, |r, x| r.sub(x.into()), |r| r));
+        });
     }
 
     fn vec_znx_big_sub_small_negate_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        with_vec_znx::<Self, _, Rg>(a, res.n(), |a| {
-            update(res, res_col, a, a_col, |r, x| F::Big::from(x).sub(r), F::Big::neg)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            with_vec_znx::<Self, _, Rg>(a, res.n(), |a| {
+                update(res, res_col, a, a_col, |r, x| F::Big::from(x).sub(r), F::Big::neg)
+            });
         });
     }
 
     // res[res_col, j, res_coeff] = sum_i a[a_col, j, i]
     fn vec_znx_big_inner_sum(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         res_coeff: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert!(res_coeff < res.n());
-        assert!(res.size() <= a.size());
-        for j in 0..res.size() {
-            let sum = a.at(a_col, j).iter().fold(F::Big::default(), |acc, &x| acc.add(x));
-            res.at_mut(res_col, j)[res_coeff] = sum;
-        }
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert!(res_coeff < res.n());
+            assert!(res.size() <= a.size());
+            for j in 0..res.size() {
+                let sum = a.at(a_col, j).iter().fold(F::Big::default(), |acc, &x| acc.add(x));
+                res.at_mut(res_col, j)[res_coeff] = sum;
+            }
+        });
     }
 
     // res[res_col, j, i] = sum_{c < cols} weights[c] a[c, j, i] for i < coeffs
@@ -524,6 +635,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
     // res[res_col, j, i] = a[a_col, j, i] b[b_col, 0, i]
     fn vec_znx_big_scalar_product(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, Rg>,
@@ -531,27 +643,38 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         b: &ScalarZnxBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        let n = a.n();
-        assert!(n == b.n() && res.n() >= n && res.size() <= a.size());
-        let b = b.at(b_col, 0);
-        for j in 0..res.size() {
-            let (x, out) = (a.at(a_col, j), res.at_mut(res_col, j));
-            (0..n).for_each(|i| out[i] = F::Big::from(x[i]).mul(b[i].into()));
-        }
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let n = a.n();
+                assert!(n == b.n() && res.n() >= n && res.size() <= a.size());
+                let b = b.at(b_col, 0);
+                for j in 0..res.size() {
+                    let (x, out) = (a.at(a_col, j), res.at_mut(res_col, j));
+                    (0..n).for_each(|i| out[i] = F::Big::from(x[i]).mul(b[i].into()));
+                }
+            },
+        );
     }
 
     fn vec_znx_big_negate(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        map(res, res_col, a, a_col, F::Big::neg);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            map(res, res_col, a, a_col, F::Big::neg);
+        });
     }
 
-    fn vec_znx_big_negate_assign(_module: &Module<Self>, a: &mut VecZnxBigBackendMut<'_, Self, Rg>, a_col: usize) {
-        apply(a, a_col, F::Big::neg);
+    fn vec_znx_big_negate_assign(_module: &Module<Self>, cols: usize, a: &mut VecZnxBigBackendMut<'_, Self, Rg>, a_col: usize) {
+        poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+            apply(a, a_col, F::Big::neg);
+        });
     }
 
     fn vec_znx_big_normalize_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -560,6 +683,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
 
     fn vec_znx_big_normalize(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -568,18 +692,12 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_base2k: usize,
         a_col: usize,
-        witness: Option<RoundingWitness<'_, Self, Rg>>,
+        witnesses: &mut [RoundingWitness<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        // A witness from the definition: the carry from normalizations, the sum from a copy of the source.
-        if let Some(witness) = witness {
-            return vec_znx_big_normalize_witness_derived::<Self, Rg>(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
-            );
-        }
-        // The shared check a witness call runs too, so that every backend refuses an invalid call alike before any write.
-        check_big_normalize::<Self, Rg>(
+        poulpy_hal::oep::vec_znx_big_normalize_each(
             module,
+            cols,
             res,
             res_base2k,
             res_k,
@@ -588,11 +706,33 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
             a,
             a_base2k,
             a_col,
-            None,
-            <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+            witnesses,
             scratch,
+            |res, res_col, a_col, witness, scratch| {
+                // A witness from the definition: the carry from normalizations, the sum from a copy of the source.
+                if let Some(witness) = witness {
+                    return vec_znx_big_normalize_witness_derived::<Self, Rg>(
+                        module, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, witness, scratch,
+                    );
+                }
+                // The shared check a witness call runs too, so that every backend refuses an invalid call alike before any write.
+                check_big_normalize::<Self, Rg>(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    a,
+                    a_base2k,
+                    a_col,
+                    None,
+                    <Self as HalVecZnxBigImpl<Rg>>::vec_znx_big_normalize_carry_tmp_bytes,
+                    scratch,
+                );
+                normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col);
+            },
         );
-        normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col);
     }
 
     fn vec_znx_big_normalize_carry_tmp_bytes(
@@ -606,16 +746,19 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
 
     fn vec_znx_big_automorphism(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxBigBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_dense(res, "vec_znx_big_automorphism");
-        assert_dense(a, "vec_znx_big_automorphism");
-        assert_eq!(res.n(), a.n());
-        map_poly(res, res_col, a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_big_automorphism");
+            assert_dense(a, "vec_znx_big_automorphism");
+            assert_eq!(res.n(), a.n());
+            map_poly(res, res_col, a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        });
     }
 
     fn vec_znx_big_automorphism_assign_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -624,35 +767,43 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxBigImpl<Rg> for Oracle<F> {
 
     fn vec_znx_big_automorphism_assign(
         _module: &Module<Self>,
+        cols: usize,
         k: i64,
         a: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_dense(a, "vec_znx_big_automorphism_assign");
-        apply_poly(a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(a_col, 1, a.cols())], |[a_col]| {
+            assert_dense(a, "vec_znx_big_automorphism_assign");
+            apply_poly(a, a_col, |r, x| ring::automorphism::<Rg, _>(k, r, x));
+        });
     }
 
     fn vec_znx_big_add_noise(
         module: &Module<Self>,
+        cols: usize,
         base2k: usize,
         k: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         noise: Noise,
-        seed: &PrivateSeed,
+        source: &mut Source,
     ) {
-        match module.sampling_prngs().noise {
-            PRNGId::ChaCha8 => {
-                <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+        noise.check_add(module.n(), cols, base2k, k, res, res_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            let seed = &source.new_private_seed();
+            match module.sampling_prngs().noise {
+                PRNGId::ChaCha8 => {
+                    <Self as HalSamplingImpl<ChaCha8, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+                }
+                #[cfg(not(feature = "enable-poseidon2"))]
+                id @ PRNGId::Poseidon2 => refuse_prng(id),
+                #[cfg(feature = "enable-poseidon2")]
+                PRNGId::Poseidon2 => {
+                    <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
+                }
             }
-            #[cfg(not(feature = "enable-poseidon2"))]
-            id @ PRNGId::Poseidon2 => refuse_prng(id),
-            #[cfg(feature = "enable-poseidon2")]
-            PRNGId::Poseidon2 => {
-                <Self as HalSamplingImpl<Poseidon2, Rg>>::vec_znx_big_add_noise(module, base2k, k, res, res_col, noise, seed)
-            }
-        }
+        });
     }
 }
 
@@ -662,42 +813,48 @@ unsafe impl<F: DFTFamily> HalVecZnxCIImpl for Oracle<F> {
     // res = a_0 + sum_{0<i<N} a_i (X^i + X^-i), with X^-i = -X^(2N-i)
     fn vec_znx_ci_embed(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self, ConjugateInvariant>,
         a_col: usize,
     ) {
-        assert_dense(res, "vec_znx_ci_embed");
-        assert_dense(a, "vec_znx_ci_embed");
-        assert_eq!(res.n(), 2 * a.n());
-        map_poly(res, res_col, a, a_col, |r, x| {
-            let n = x.len();
-            r.fill(0);
-            r[0] = x[0];
-            for i in 1..n {
-                r[i] = x[i];
-                r[2 * n - i] = x[i].wrapping_neg();
-            }
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_ci_embed");
+            assert_dense(a, "vec_znx_ci_embed");
+            assert_eq!(res.n(), 2 * a.n());
+            map_poly(res, res_col, a, a_col, |r, x| {
+                let n = x.len();
+                r.fill(0);
+                r[0] = x[0];
+                for i in 1..n {
+                    r[i] = x[i];
+                    r[2 * n - i] = x[i].wrapping_neg();
+                }
+            });
         });
     }
 
     // res_0 = 2 a_0 and res_i = a_i - a_(2N-i): the coordinates of a(X) + a(X^-1)
     fn vec_znx_ci_trace(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, Self, ConjugateInvariant>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, Self>,
         a_col: usize,
     ) {
-        assert_dense(res, "vec_znx_ci_trace");
-        assert_dense(a, "vec_znx_ci_trace");
-        assert_eq!(a.n(), 2 * res.n());
-        map_poly(res, res_col, a, a_col, |r, x| {
-            let n = r.len();
-            r[0] = x[0].wrapping_mul(2);
-            for i in 1..n {
-                r[i] = x[i].wrapping_sub(x[2 * n - i]);
-            }
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_ci_trace");
+            assert_dense(a, "vec_znx_ci_trace");
+            assert_eq!(a.n(), 2 * res.n());
+            map_poly(res, res_col, a, a_col, |r, x| {
+                let n = r.len();
+                r[0] = x[0].wrapping_mul(2);
+                for i in 1..n {
+                    r[i] = x[i].wrapping_sub(x[2 * n - i]);
+                }
+            });
         });
     }
 }
@@ -714,6 +871,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
     // res[j] = DFT(a[offset + j step]) while that limb exists, zero after.
     fn vec_znx_dft_apply(
         module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -721,17 +879,19 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert!(step >= 1, "vec_znx_dft_apply: step must be >= 1");
-        assert_dense(a, "vec_znx_dft_apply");
-        assert_eq!(res.n(), a.n());
-        for j in 0..res.size() {
-            let limb = offset + j * step;
-            if j < a.size().div_ceil(step) && limb < a.size() {
-                ring::forward::<F, Rg>(module, res.at_mut(res_col, j), a.at(a_col, limb));
-            } else {
-                res.at_mut(res_col, j).fill(F::Dft::default());
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert!(step >= 1, "vec_znx_dft_apply: step must be >= 1");
+            assert_dense(a, "vec_znx_dft_apply");
+            assert_eq!(res.n(), a.n());
+            for j in 0..res.size() {
+                let limb = offset + j * step;
+                if j < a.size().div_ceil(step) && limb < a.size() {
+                    ring::forward::<F, Rg>(module, res.at_mut(res_col, j), a.at(a_col, limb));
+                } else {
+                    res.at_mut(res_col, j).fill(F::Dft::default());
+                }
             }
-        }
+        });
     }
 
     fn vec_znx_idft_apply_tmp_bytes(_module: &Module<Self>) -> usize {
@@ -740,19 +900,23 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
 
     fn vec_znx_idft_apply(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_dense(res, "vec_znx_idft_apply");
-        assert_eq!(res.n(), a.n());
-        map_poly(res, res_col, a, a_col, |r, x| ring::inverse::<F, Rg>(module, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "vec_znx_idft_apply");
+            assert_eq!(res.n(), a.n());
+            map_poly(res, res_col, a, a_col, |r, x| ring::inverse::<F, Rg>(module, r, x));
+        });
     }
 
     fn vec_znx_dft_add(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -760,21 +924,31 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        zip(res, res_col, a, a_col, b, b_col, F::dft_add, |x| x, |y| y);
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                zip(res, res_col, a, a_col, b, b_col, F::dft_add, |x| x, |y| y);
+            },
+        );
     }
 
     fn vec_znx_dft_add_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        update(res, res_col, a, a_col, F::dft_add, |r| r);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            update(res, res_col, a, a_col, F::dft_add, |r| r);
+        });
     }
 
     fn vec_znx_dft_sub(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -782,42 +956,55 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        zip(
-            res,
-            res_col,
-            a,
-            a_col,
-            b,
-            b_col,
-            |x, y| F::dft_add(x, F::dft_neg(y)),
-            |x| x,
-            F::dft_neg,
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                zip(
+                    res,
+                    res_col,
+                    a,
+                    a_col,
+                    b,
+                    b_col,
+                    |x, y| F::dft_add(x, F::dft_neg(y)),
+                    |x| x,
+                    F::dft_neg,
+                );
+            },
         );
     }
 
     fn vec_znx_dft_sub_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        update(res, res_col, a, a_col, |r, x| F::dft_add(r, F::dft_neg(x)), |r| r);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            update(res, res_col, a, a_col, |r, x| F::dft_add(r, F::dft_neg(x)), |r| r);
+        });
     }
 
     fn vec_znx_dft_sub_negate_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        update(res, res_col, a, a_col, |r, x| F::dft_add(x, F::dft_neg(r)), F::dft_neg);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            update(res, res_col, a, a_col, |r, x| F::dft_add(x, F::dft_neg(r)), F::dft_neg);
+        });
     }
 
     // res[j] = a[offset + j step] while that limb exists, zero after.
     fn vec_znx_dft_copy(
         _module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -825,20 +1012,24 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert!(step >= 1, "vec_znx_dft_copy: step must be >= 1");
-        assert_eq!(res.n(), a.n());
-        for j in 0..res.size() {
-            let limb = offset + j * step;
-            if j < a.size().div_ceil(step) && limb < a.size() {
-                res.at_mut(res_col, j).copy_from_slice(a.at(a_col, limb));
-            } else {
-                res.at_mut(res_col, j).fill(F::Dft::default());
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert!(step >= 1, "vec_znx_dft_copy: step must be >= 1");
+            assert_eq!(res.n(), a.n());
+            for j in 0..res.size() {
+                let limb = offset + j * step;
+                if j < a.size().div_ceil(step) && limb < a.size() {
+                    res.at_mut(res_col, j).copy_from_slice(a.at(a_col, limb));
+                } else {
+                    res.at_mut(res_col, j).fill(F::Dft::default());
+                }
             }
-        }
+        });
     }
 
-    fn vec_znx_dft_zero(_module: &Module<Self>, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
-        apply(res, res_col, |_| F::Dft::default());
+    fn vec_znx_dft_zero(_module: &Module<Self>, cols: usize, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            apply(res, res_col, |_| F::Dft::default());
+        });
     }
 
     type AutomorphismPlan = DftAutomorphismPlan<Rg>;
@@ -849,66 +1040,91 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalVecZnxDftImpl<Rg> for Oracle<F> {
 
     fn vec_znx_dft_automorphism_with_plan(
         _module: &Module<Self>,
+        cols: usize,
         plan: &DftAutomorphismPlan<Rg>,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
-        map_poly(res, res_col, a, a_col, |r, x| ring::dft_automorphism::<F, Rg>(plan.p, r, x));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_eq!(res.n(), a.n());
+            map_poly(res, res_col, a, a_col, |r, x| ring::dft_automorphism::<F, Rg>(plan.p, r, x));
+        });
     }
 }
 
 unsafe impl<F: DFTFamily, Rg: OracleRing> HalSvpImpl<Rg> for Oracle<F> {
     fn svp_ppol_prepare(
         module: &Module<Self>,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_eq!(res.n(), a.n());
-        ring::forward::<F, Rg>(module, res.at_mut(res_col, 0), a.at(a_col, 0));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_eq!(res.n(), a.n());
+            ring::forward::<F, Rg>(module, res.at_mut(res_col, 0), a.at(a_col, 0));
+        });
     }
 
     fn svp_ppol_copy(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        assert_eq!(res.hint(), a.hint());
-        res.at_mut(res_col, 0).copy_from_slice(a.at(a_col, 0));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_eq!(res.hint(), a.hint());
+            res.at_mut(res_col, 0).copy_from_slice(a.at(a_col, 0));
+        });
     }
 
     fn svp_apply_dft_to_dft(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
+        a_step: usize,
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        let a = a.at(a_col, 0);
-        map_poly(res, res_col, b, b_col, |r, x| {
-            r.fill(F::Dft::default());
-            ring::mul_acc::<F, Rg>(r, a, x);
-        });
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, a_step, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let a = a.at(a_col, 0);
+                map_poly(res, res_col, b, b_col, |r, x| {
+                    r.fill(F::Dft::default());
+                    ring::mul_acc::<F, Rg>(r, a, x);
+                });
+            },
+        );
     }
 
     fn svp_apply_dft_to_dft_assign(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
+        a_step: usize,
     ) {
-        for j in 0..res.size() {
-            ring::mul_assign::<F, Rg>(res.at_mut(res_col, j), a.at(a_col, 0));
-        }
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, a_step, a.cols())],
+            |[res_col, a_col]| {
+                for j in 0..res.size() {
+                    ring::mul_assign::<F, Rg>(res.at_mut(res_col, j), a.at(a_col, 0));
+                }
+            },
+        );
     }
 }
 
@@ -1097,6 +1313,7 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalCnvImpl<Rg> for Oracle<F> {
     // res[j] = sum_{i + l = j + cnv_offset} a[a_col, i] b[b_col, l]
     fn cnv_by_const_apply(
         _module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1106,33 +1323,36 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalCnvImpl<Rg> for Oracle<F> {
         b_col: usize,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert_dense(res, "cnv_by_const_apply");
-        assert_dense(a, "cnv_by_const_apply");
-        assert_dense(b, "cnv_by_const_apply");
-        assert_eq!(res.n(), a.n());
-        assert!(b.n() == 1, "cnv_by_const_apply: b is not a constant");
-        let bound = (a.size() + b.size()).saturating_sub(1);
-        for j in 0..res.size() {
-            let out = res.at_mut(res_col, j);
-            out.fill(F::Big::default());
-            let Some(k) = j.checked_add(cnv_offset).filter(|&k| k < bound) else {
-                continue;
-            };
-            for i in 0..a.size().min(k + 1) {
-                if k - i < b.size() {
-                    let scalar = F::Big::from(b.at(b_col, k - i)[0]);
-                    for (r, &x) in out.iter_mut().zip(a.at(a_col, i)) {
-                        *r = r.add(F::Big::from(x).mul(scalar));
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            assert_dense(res, "cnv_by_const_apply");
+            assert_dense(a, "cnv_by_const_apply");
+            assert_dense(b, "cnv_by_const_apply");
+            assert_eq!(res.n(), a.n());
+            assert!(b.n() == 1, "cnv_by_const_apply: b is not a constant");
+            let bound = (a.size() + b.size()).saturating_sub(1);
+            for j in 0..res.size() {
+                let out = res.at_mut(res_col, j);
+                out.fill(F::Big::default());
+                let Some(k) = j.checked_add(cnv_offset).filter(|&k| k < bound) else {
+                    continue;
+                };
+                for i in 0..a.size().min(k + 1) {
+                    if k - i < b.size() {
+                        let scalar = F::Big::from(b.at(b_col, k - i)[0]);
+                        for (r, &x) in out.iter_mut().zip(a.at(a_col, i)) {
+                            *r = r.add(F::Big::from(x).mul(scalar));
+                        }
                     }
                 }
             }
-        }
+        });
     }
 
     // res[j] = sum_{i + l = j + cnv_offset} a[a_col, i] b[b_col, l]. An embedded
     // right operand is read through its degree embedding, then the galois element.
     fn cnv_apply_dft(
         _module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -1140,51 +1360,60 @@ unsafe impl<F: DFTFamily, Rg: OracleRing> HalCnvImpl<Rg> for Oracle<F> {
         a_col: usize,
         b: &CnvPVecRBackendRef<'_, Self, Rg>,
         b_col: usize,
+        b_step: usize,
         b_galois: i64,
         _scratch: &mut ScratchArena<'_, Self>,
     ) {
-        assert!(b_galois & 1 == 1, "convolution: b_galois must be odd");
-        let n = res.n();
-        assert_eq!(n, a.n());
-        assert!(
-            b.n() == n
-                || (b.n().is_power_of_two()
-                    && b.n() >= <Self as poulpy_hal::layouts::Backend>::MIN_DEGREE
-                    && b.n() < n
-                    && n.is_multiple_of(b.n())),
-            "operand of degree {} does not embed into the module degree {n}",
-            b.n()
-        );
-        let lifted: Option<Vec<Vec<F::Dft>>> = (b.n() != n || b_galois != 1).then(|| {
-            (0..b.size())
-                .map(|l| {
-                    let mut limb = vec![F::Dft::default(); n];
-                    if b.n() == n {
-                        limb.copy_from_slice(b.at(b_col, l));
-                    } else {
-                        ring::dft_embed::<F, Rg>(&mut limb, b.at(b_col, l));
+        poulpy_hal::oep::for_each_cnv_column(
+            cols,
+            (res_col, res.cols()),
+            (a_col, a.cols()),
+            (b_col, b_step, b.cols()),
+            |[res_col, a_col, b_col]| {
+                assert!(b_galois & 1 == 1, "convolution: b_galois must be odd");
+                let n = res.n();
+                assert_eq!(n, a.n());
+                assert!(
+                    b.n() == n
+                        || (b.n().is_power_of_two()
+                            && b.n() >= <Self as poulpy_hal::layouts::Backend>::MIN_DEGREE
+                            && b.n() < n
+                            && n.is_multiple_of(b.n())),
+                    "operand of degree {} does not embed into the module degree {n}",
+                    b.n()
+                );
+                let lifted: Option<Vec<Vec<F::Dft>>> = (b.n() != n || b_galois != 1).then(|| {
+                    (0..b.size())
+                        .map(|l| {
+                            let mut limb = vec![F::Dft::default(); n];
+                            if b.n() == n {
+                                limb.copy_from_slice(b.at(b_col, l));
+                            } else {
+                                ring::dft_embed::<F, Rg>(&mut limb, b.at(b_col, l));
+                            }
+                            if b_galois != 1 {
+                                let image = limb.clone();
+                                ring::dft_automorphism::<F, Rg>(b_galois, &mut limb, &image);
+                            }
+                            limb
+                        })
+                        .collect()
+                });
+                let b_limb = |l: usize| lifted.as_ref().map_or(b.at(b_col, l), |limbs| &limbs[l][..]);
+                let bound = (a.size() + b.size()).saturating_sub(1);
+                for j in 0..res.size() {
+                    let out = res.at_mut(res_col, j);
+                    out.fill(F::Dft::default());
+                    let Some(k) = j.checked_add(cnv_offset).filter(|&k| k < bound) else {
+                        continue;
+                    };
+                    for i in 0..a.size().min(k + 1) {
+                        if k - i < b.size() {
+                            ring::mul_acc::<F, Rg>(out, a.at(a_col, i), b_limb(k - i));
+                        }
                     }
-                    if b_galois != 1 {
-                        let image = limb.clone();
-                        ring::dft_automorphism::<F, Rg>(b_galois, &mut limb, &image);
-                    }
-                    limb
-                })
-                .collect()
-        });
-        let b_limb = |l: usize| lifted.as_ref().map_or(b.at(b_col, l), |limbs| &limbs[l][..]);
-        let bound = (a.size() + b.size()).saturating_sub(1);
-        for j in 0..res.size() {
-            let out = res.at_mut(res_col, j);
-            out.fill(F::Dft::default());
-            let Some(k) = j.checked_add(cnv_offset).filter(|&k| k < bound) else {
-                continue;
-            };
-            for i in 0..a.size().min(k + 1) {
-                if k - i < b.size() {
-                    ring::mul_acc::<F, Rg>(out, a.at(a_col, i), b_limb(k - i));
                 }
-            }
-        }
+            },
+        );
     }
 }

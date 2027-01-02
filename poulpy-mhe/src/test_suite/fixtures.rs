@@ -117,6 +117,7 @@ where
     for (sk, _) in parties {
         for col in 0..rank.as_usize() {
             module.vec_znx_add_scalar_assign(
+                1,
                 &mut ScalarZnxAsVecZnxBackendMut::<BE>::as_vec_znx_backend_mut(sum.data_mut()),
                 col,
                 0,

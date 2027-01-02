@@ -70,19 +70,6 @@ impl_cnv_delegate!(
     },
     fn cnv_by_const_apply(
         &self,
-        cnv_offset: usize,
-        res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, BE, Rg>,
-        a_col: usize,
-        b: &VecZnxBackendRef<'_, BE, Rg>,
-        b_col: usize,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) {
-        BE::cnv_by_const_apply(self, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
-    },
-    fn cnv_by_const_apply_columns(
-        &self,
         cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
@@ -93,26 +80,13 @@ impl_cnv_delegate!(
         b_col: usize,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        BE::cnv_by_const_apply_columns(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
+        BE::cnv_by_const_apply(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
     },
     fn cnv_by_const_apply_add_tmp_bytes(&self, cnv_offset: usize, res_size: usize, a_size: usize, b_size: usize) -> usize {
         BE::cnv_by_const_apply_add_tmp_bytes(self, cnv_offset, res_size, a_size, b_size)
     },
     fn cnv_by_const_apply_add(
         &self,
-        cnv_offset: usize,
-        res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        a: &VecZnxBackendRef<'_, BE, Rg>,
-        a_col: usize,
-        b: &VecZnxBackendRef<'_, BE, Rg>,
-        b_col: usize,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) {
-        BE::cnv_by_const_apply_add(self, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
-    },
-    fn cnv_by_const_apply_columns_add(
-        &self,
         cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxBigBackendMut<'_, BE, Rg>,
@@ -123,23 +97,9 @@ impl_cnv_delegate!(
         b_col: usize,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        BE::cnv_by_const_apply_columns_add(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
+        BE::cnv_by_const_apply_add(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, scratch)
     },
     fn cnv_apply_dft(
-        &self,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, BE, Rg>,
-        a_col: usize,
-        b: &CnvPVecRBackendRef<'_, BE, Rg>,
-        b_col: usize,
-        b_galois: i64,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) {
-        BE::cnv_apply_dft(self, cnv_offset, res, res_col, a, a_col, b, b_col, b_galois, scratch)
-    },
-    fn cnv_apply_dft_columns(
         &self,
         cols: usize,
         cnv_offset: usize,
@@ -153,27 +113,13 @@ impl_cnv_delegate!(
         b_galois: i64,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        BE::cnv_apply_dft_columns(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch)
+        BE::cnv_apply_dft(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch)
     },
     fn cnv_apply_dft_add_tmp_bytes(&self, cnv_offset: usize, res_size: usize, a_size: usize, b_size: usize) -> usize {
         BE::cnv_apply_dft_add_tmp_bytes(self, cnv_offset, res_size, a_size, b_size)
     },
     fn cnv_apply_dft_add(
         &self,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        a: &CnvPVecLBackendRef<'_, BE, Rg>,
-        a_col: usize,
-        b: &CnvPVecRBackendRef<'_, BE, Rg>,
-        b_col: usize,
-        b_galois: i64,
-        scratch: &mut ScratchArena<'_, BE>,
-    ) {
-        BE::cnv_apply_dft_add(self, cnv_offset, res, res_col, a, a_col, b, b_col, b_galois, scratch)
-    },
-    fn cnv_apply_dft_columns_add(
-        &self,
         cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
@@ -186,22 +132,12 @@ impl_cnv_delegate!(
         b_galois: i64,
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        BE::cnv_apply_dft_columns_add(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch)
+        BE::cnv_apply_dft_add(self, cols, cnv_offset, res, res_col, a, a_col, b, b_col, b_step, b_galois, scratch)
     },
     fn cnv_apply_dft_sum_tmp_bytes(&self, cnv_offset: usize, res_size: usize, a_size: usize, b_size: usize) -> usize {
         BE::cnv_apply_dft_sum_tmp_bytes(self, cnv_offset, res_size, a_size, b_size)
     },
     fn cnv_apply_dft_sum(
-        &self,
-        cnv_offset: usize,
-        res: &mut VecZnxDftBackendMut<'_, BE, Rg>,
-        res_col: usize,
-        terms: &[CnvDftAccTerm<'_, BE, Rg>],
-        scratch: &mut ScratchArena<'_, BE>,
-    ) {
-        BE::cnv_apply_dft_sum(self, cnv_offset, res, res_col, terms, scratch)
-    },
-    fn cnv_apply_dft_sum_columns(
         &self,
         cols: usize,
         cnv_offset: usize,
@@ -210,7 +146,7 @@ impl_cnv_delegate!(
         terms: &mut [CnvDftAccTerm<'_, BE, Rg>],
         scratch: &mut ScratchArena<'_, BE>,
     ) {
-        BE::cnv_apply_dft_sum_columns(self, cols, cnv_offset, res, res_col, terms, scratch)
+        BE::cnv_apply_dft_sum(self, cols, cnv_offset, res, res_col, terms, scratch)
     },
     fn cnv_pairwise_apply_dft_tmp_bytes(&self, cnv_offset: usize, res_size: usize, a_size: usize, b_size: usize) -> usize {
         BE::cnv_pairwise_apply_dft_tmp_bytes(self, cnv_offset, res_size, a_size, b_size)

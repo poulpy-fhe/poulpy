@@ -236,7 +236,7 @@ pub trait CKKSEncryptionReference<BE: Backend, Rg: Ring = Standard> {
                 CKKSPlaintextVecReference::ckks_extract_pt_with_meta_reference(self, pt, &full_pt, ct.meta(), &mut scratch_1)?;
             } else {
                 let (mut below, mut scratch_2) = scratch_1.take_glwe_plaintext_scratch(&below_layout(pt, ct));
-                self.vec_znx_switch_ring(below.to_backend_mut().data_mut(), 0, full_pt.to_backend_ref().data(), 0);
+                self.vec_znx_switch_ring(1, below.to_backend_mut().data_mut(), 0, full_pt.to_backend_ref().data(), 0);
                 CKKSPlaintextVecReference::ckks_extract_pt_with_meta_reference(self, pt, &below, ct.meta(), &mut scratch_2)?;
             }
         }
@@ -273,7 +273,7 @@ where
         ..pt.meta()
     };
     let (mut message, mut work) = scratch.borrow().take_ckks_plaintext_scratch::<_, Rg>(ct, meta);
-    module.vec_znx_zero(message.to_backend_mut().data_mut(), 0);
+    module.vec_znx_zero(1, message.to_backend_mut().data_mut(), 0);
     crate::reference::plaintext::add_pt_raw(module, "ckks_encrypt_sk", &mut message, pt, &mut work)?;
     ct.set_meta(meta);
     module.glwe_encrypt_sk(ct, &message, sk, source_xe, source_xa, &mut work);

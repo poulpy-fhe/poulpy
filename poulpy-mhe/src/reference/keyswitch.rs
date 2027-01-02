@@ -123,12 +123,13 @@ where
             self.glwe_sub(res, &pt_in, &pt_out);
             self.glwe_normalize_assign(res, &mut scratch_2);
             self.vec_znx_add_noise(
+                1,
                 base2k,
                 k,
                 GLWEToBackendMut::<BE>::to_backend_mut(res).data_mut(),
                 0,
                 flood,
-                &source_smudge.new_private_seed(),
+                source_smudge,
             );
             self.glwe_normalize_assign(res, &mut scratch_2);
         }
@@ -375,8 +376,8 @@ where
         let (base2k, k) = (res.base2k().as_usize(), res.k().as_usize());
         {
             let mut dst = res.to_backend_mut();
-            self.vec_znx_add_assign(dst.data_mut(), 0, ct.to_backend_ref().data(), 0);
-            self.vec_znx_normalize_assign(base2k, k, 0, dst.data_mut(), 0, scratch);
+            self.vec_znx_add_assign(1, dst.data_mut(), 0, ct.to_backend_ref().data(), 0);
+            self.vec_znx_normalize_assign(1, base2k, k, 0, dst.data_mut(), 0, scratch);
         }
         res.set_canonical(true);
     }

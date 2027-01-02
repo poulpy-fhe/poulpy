@@ -93,9 +93,9 @@ pub fn glwe_tensor_decrypt_reference<M, BE: Backend, R: Data, P: Data, S0: Data,
             let sk_backend = sk.to_backend_ref();
             let sk_tensor_backend = sk_tensor.to_backend_ref();
 
-            module.svp_ppol_copy_columns(rank, &mut grouped_backend.data, 0, &sk_backend.data, 0);
+            module.svp_ppol_copy(rank, &mut grouped_backend.data, 0, &sk_backend.data, 0);
 
-            module.svp_ppol_copy_columns(
+            module.svp_ppol_copy(
                 grouped_backend.rank().as_usize() - rank,
                 &mut grouped_backend.data,
                 rank,

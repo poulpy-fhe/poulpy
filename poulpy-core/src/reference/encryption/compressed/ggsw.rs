@@ -109,7 +109,7 @@ where
                     source_xe,
                     &mut rest,
                 );
-                self.vec_znx_copy(&mut dst.at_view_mut(row, col).data, 0, &full_ct.to_backend_ref().data, 0);
+                self.vec_znx_copy(1, &mut dst.at_view_mut(row, col).data, 0, &full_ct.to_backend_ref().data, 0);
             });
             let seeds = dst.into_inner().seed;
             res.seed_mut().copy_from_slice(&seeds);

@@ -61,6 +61,6 @@ pub fn vec_znx_add_noise_portable<'r, P: PRNG, BE, Rg: Ring>(
     BE: Backend<ZnxWord = i64>,
     BE::BufMut<'r>: HostDataMut,
 {
-    noise.check_add(module.n(), base2k, k, res, res_col);
+    noise.check_add(module.n(), 1, base2k, k, res, res_col);
     add_noise_portable::<P, _>(base2k, k, res, res_col, noise, seed);
 }

@@ -270,7 +270,7 @@ mod gglwe_product {
     };
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] with a witness, from its reference: the
-    /// product into `res_dft`, the addends there, then `vec_znx_idft_normalize_columns` on each range of columns `witness`
+    /// product into `res_dft`, the addends there, then `vec_znx_idft_normalize` on each range of columns `witness`
     /// asks for, with what it takes of their roundings.
     #[doc(hidden)]
     #[allow(clippy::too_many_arguments)]
@@ -311,12 +311,12 @@ mod gglwe_product {
         module.gglwe_product_dft_reference(res_dft, a, key, term_count, &mut scratch.borrow());
         for (col, addend) in addends.iter().enumerate() {
             if let Some((addend, addend_col)) = addend {
-                module.vec_znx_dft_add_assign(res_dft, col, addend, *addend_col);
+                module.vec_znx_dft_add_assign(1, res_dft, col, addend, *addend_col);
             }
         }
         witness.round(res, res_dft.cols(), &mut |res, cols, taken, arena| {
             let mut run = |scratch: &mut ScratchArena<'_, BE>| {
-                module.vec_znx_idft_normalize_columns(
+                module.vec_znx_idft_normalize(
                     cols.len(),
                     res,
                     res_base2k,
@@ -446,7 +446,7 @@ mod gglwe_product {
             &mut rest,
         );
         let normalized = vec_znx_backend_ref_from_mut::<BE, Rg>(&normalized);
-        module.vec_znx_automorphism_columns(normalized.cols(), p, res, 0, &normalized, 0);
+        module.vec_znx_automorphism(normalized.cols(), p, res, 0, &normalized, 0);
     }
 
     /// [`GGLWEProductDigitsStridedImpl::gglwe_product_idft_normalize`] on the items in order,

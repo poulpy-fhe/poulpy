@@ -88,8 +88,9 @@ trait RankOneTensorDft<Rg: Ring>: Backend {
         Module<Self>: VecZnxIdftApply<Self, Rg> + VecZnxIdftApplyTmpBytes + VecZnxBigNormalize<Self, Rg>,
     {
         let (mut big, mut scratch) = scratch.borrow().take_vec_znx_big_scratch(a.n(), 1, a.size());
-        module.vec_znx_idft_apply(&mut big, 0, &vec_znx_dft_backend_ref_from_mut(a), a_col, &mut scratch);
+        module.vec_znx_idft_apply(1, &mut big, 0, &vec_znx_dft_backend_ref_from_mut(a), a_col, &mut scratch);
         module.vec_znx_big_normalize(
+            1,
             res,
             res_base2k,
             res_k,
@@ -98,7 +99,7 @@ trait RankOneTensorDft<Rg: Ring>: Backend {
             &big.to_backend_ref(),
             a_base2k,
             0,
-            None,
+            &mut [],
             &mut scratch,
         );
     }
@@ -828,6 +829,7 @@ macro_rules! impl_rank_one_tensoring {
                 let mut res = res.to_backend_mut();
                 for i in 0..cols {
                     module.vec_znx_idft_normalize(
+                        1,
                         res.data_mut(),
                         res_base2k,
                         res_k,
@@ -836,8 +838,8 @@ macro_rules! impl_rank_one_tensoring {
                         &mut output,
                         i,
                         key.base2k().as_usize(),
-                        Some((a.data(), i)),
-                        None,
+                        Some((a.data(), i..i + 1)),
+                        &mut [],
                         &mut scratch,
                     );
                 }
@@ -1535,6 +1537,7 @@ fn ifma_prepared_tensor<R, A, BP>(
     let (mut cross, mut work) = work.take_vec_znx_dft_scratch(n, 1, size);
     for col in 0..2 {
         module.cnv_apply_dft(
+            1,
             high,
             &mut diag.to_backend_mut(),
             col,
@@ -1542,6 +1545,7 @@ fn ifma_prepared_tensor<R, A, BP>(
             col,
             &b.to_backend_ref(),
             col,
+            0,
             1,
             &mut work,
         );
@@ -1560,7 +1564,7 @@ fn ifma_prepared_tensor<R, A, BP>(
         let diag_ref = diag.to_backend_ref();
         let mut cross_mut = cross.to_backend_mut();
         for col in 0..2 {
-            module.vec_znx_dft_sub_assign(&mut cross_mut, 0, &diag_ref, col);
+            module.vec_znx_dft_sub_assign(1, &mut cross_mut, 0, &diag_ref, col);
         }
     }
     for (dft_col, output) in [(0, 0), (1, 2)] {
@@ -1643,7 +1647,7 @@ mod relinearize_tests {
                                 let mut view = GGLWEAtBackendMut::<$be>::at_backend_mut(&mut key, row, col);
                                 let key_k = view.size() * key_base2k;
                                 for out in 0..view.rank().as_usize() + 1 {
-                                    module.vec_znx_fill_uniform_source(key_base2k, key_k, view.data_mut(), out, &mut source);
+                                    module.vec_znx_fill_uniform_source(1, key_base2k, key_k, view.data_mut(), out, &mut source);
                                 }
                             }
                         }
@@ -1745,6 +1749,7 @@ mod prepared_tensor_tests {
                 if lazy {
                     for col in 0..rank + 1 {
                         module.vec_znx_add_assign(
+                            1,
                             GLWEToBackendMut::<BE>::to_backend_mut(&mut a).data_mut(),
                             col,
                             GLWEToBackendRef::<BE>::to_backend_ref(&b).data(),

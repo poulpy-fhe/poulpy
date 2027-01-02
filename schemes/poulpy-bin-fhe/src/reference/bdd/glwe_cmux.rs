@@ -173,9 +173,9 @@ fn finish_cmux<BE, R>(
     let (mut res_big, mut scratch) = scratch.take_vec_znx_big_scratch(module.n(), cols, output_size);
     module.glwe_external_product_dft(&mut res_dft, &tmp, s, &mut scratch);
     let res_dft = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&res_dft);
-    module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft, 0, &mut scratch);
-    module.vec_znx_big_add_small_columns_assign(cols, &mut res_big, 0, f, 0);
-    module.vec_znx_big_normalize_columns(
+    module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft, 0, &mut scratch);
+    module.vec_znx_big_add_small_assign(cols, &mut res_big, 0, f, 0);
+    module.vec_znx_big_normalize(
         cols,
         res.to_backend_mut().data_mut(),
         res_base2k,

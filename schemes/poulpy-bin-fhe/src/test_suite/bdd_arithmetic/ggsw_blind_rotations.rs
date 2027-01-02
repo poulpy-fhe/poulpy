@@ -138,7 +138,7 @@ where
             {
                 let mut scalar_want_backend =
                     <VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendMut<BE>>::to_backend_mut(&mut scalar_want_vec);
-                module.vec_znx_rotate_assign(-rot, &mut scalar_want_backend, 0, &mut scratch.borrow());
+                module.vec_znx_rotate_assign(1, -rot, &mut scalar_want_backend, 0, &mut scratch.borrow());
             }
             scalar_want.raw_mut().copy_from_slice(scalar_want_vec.raw());
 

@@ -160,6 +160,7 @@ fn main() {
 
     // Normalize plaintext to nicely print coefficients
     module.vec_znx_normalize_assign(
+        1,
         base2k,
         pt_lwe.size() * base2k,
         0,
@@ -257,6 +258,7 @@ fn main() {
 
     pt_glwe.encode_vec_i64(&data_vec, (k_lwe_pt + 2).into());
     module.vec_znx_normalize_assign(
+        1,
         base2k,
         pt_glwe.size() * base2k,
         0,

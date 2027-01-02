@@ -67,15 +67,16 @@ pub fn lwe_matrix_decrypt_reference<BE, R, P, S, Rg: Ring>(
             "lwe_matrix_decrypt currently expects matching limb counts"
         );
 
-        module.vec_znx_zero(&mut pt.data, 0);
+        module.vec_znx_zero(1, &mut pt.data, 0);
 
         let scratch = scratch.borrow();
         let (mut tmp, scratch_1) = scratch.take_vec_znx_big_scratch(res.rows(), 1, res.size());
         let (mut rows_pt, mut scratch_2) = scratch_1.take_vec_znx_scratch(res.rows(), 1, pt.size());
 
         module.vec_znx_big_col_weighted_sum(&mut tmp, 0, &res.mask, &sk.data, 0, res.n().as_usize(), res.rows());
-        module.vec_znx_big_add_small_assign(&mut tmp, 0, &res.body, 0);
+        module.vec_znx_big_add_small_assign(1, &mut tmp, 0, &res.body, 0);
         module.vec_znx_big_normalize(
+            1,
             &mut rows_pt,
             pt_base2k,
             pt_k,
@@ -84,12 +85,13 @@ pub fn lwe_matrix_decrypt_reference<BE, R, P, S, Rg: Ring>(
             &tmp.to_backend_ref(),
             res_base2k,
             0,
-            None,
+            &mut [],
             &mut scratch_2,
         );
 
         let rows_pt_ref = rows_pt.to_backend_ref();
         module.vec_znx_copy(
+            1,
             &mut vec_znx_backend_mut_from_mut::<BE, Rg>(&mut pt.data).window_coeffs(0, res.rows()),
             0,
             &vec_znx_backend_ref_from_ref::<BE, Rg>(&rows_pt_ref).window_coeffs(0, res.rows()),

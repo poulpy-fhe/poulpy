@@ -74,7 +74,7 @@ where
     }
     {
         let mut pt_have_backend = pt_have.to_backend_mut();
-        module.vec_znx_sub_assign(&mut pt_have_backend.data, 0, &pt_want_backend.data, 0);
+        module.vec_znx_sub_assign(1, &mut pt_have_backend.data, 0, &pt_want_backend.data, 0);
     }
     let pt_base2k = pt_have.base2k();
     module.glwe_normalize_assign(&mut pt_have, &mut scratch_1);

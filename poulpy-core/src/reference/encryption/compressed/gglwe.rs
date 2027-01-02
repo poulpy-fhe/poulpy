@@ -155,7 +155,7 @@ where
                         );
                         let full_ct_ref = full_ct.to_backend_ref();
                         let mut ct = res.at_view_mut(row_i, col_j);
-                        self.vec_znx_copy(&mut ct.data, 0, &full_ct_ref.data, 0);
+                        self.vec_znx_copy(1, &mut ct.data, 0, &full_ct_ref.data, 0);
                     }
                 }
             };

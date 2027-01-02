@@ -249,6 +249,7 @@ where
         assert!(res.is_canonical());
         let mut body = module.glwe_plaintext_alloc_from_infos(&ct);
         module.vec_znx_copy(
+            1,
             &mut vec_znx_backend_mut::<BE, Standard>(body.data_mut()),
             0,
             &vec_znx_backend_ref::<BE, Standard>(ct.data()),
@@ -821,6 +822,7 @@ where
     let layout = glwe_layout(module);
     let mut pt: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
     module.vec_znx_fill_uniform_source(
+        1,
         BASE2K.as_usize(),
         K.as_usize(),
         &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),
@@ -876,6 +878,7 @@ where
     let mut mask = module.glwe_mask_alloc_from_infos(ct);
     for j in 0..ct.rank().as_usize() {
         module.vec_znx_copy(
+            1,
             &mut vec_znx_backend_mut::<BE, Standard>(mask.data_mut()),
             j,
             &vec_znx_backend_ref::<BE, Standard>(ct.data()),

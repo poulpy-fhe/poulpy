@@ -39,6 +39,7 @@ where
     let mut big = module.vec_znx_big_alloc(n, 1, 2);
     module.vec_znx_dft_apply(
         1,
+        1,
         0,
         &mut dft.to_backend_mut(),
         0,
@@ -46,7 +47,14 @@ where
         0,
     );
     let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_idft_apply_tmp_bytes());
-    module.vec_znx_idft_apply(&mut big.to_backend_mut(), 0, &dft.to_backend_ref(), 0, &mut scratch.arena());
+    module.vec_znx_idft_apply(
+        1,
+        &mut big.to_backend_mut(),
+        0,
+        &dft.to_backend_ref(),
+        0,
+        &mut scratch.arena(),
+    );
     for limb in 0..2 {
         for (i, (&got, &want)) in big.at(0, limb).iter().zip(a.at(0, limb)).enumerate() {
             assert_eq!(got, want as i128, "roundtrip n={n} limb={limb} i={i}");

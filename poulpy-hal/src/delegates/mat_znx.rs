@@ -32,8 +32,8 @@ impl_mat_znx_delegate!(
 
 impl_mat_znx_delegate!(
     MatZnxCopy<B, Rg>,
-    fn mat_znx_copy(&self, res: &mut MatZnxBackendMut<'_, B, Rg>, res_col: usize, a: &MatZnxBackendRef<'_, B, Rg>, a_col: usize) {
-        B::mat_znx_copy(self, res, res_col, a, a_col);
+    fn mat_znx_copy(&self, cols: usize, res: &mut MatZnxBackendMut<'_, B, Rg>, res_col: usize, a: &MatZnxBackendRef<'_, B, Rg>, a_col: usize) {
+        B::mat_znx_copy(self, cols, res, res_col, a, a_col);
     }
 );
 
@@ -49,7 +49,7 @@ impl_mat_znx_delegate!(
     #[allow(clippy::too_many_arguments)]
     fn mat_znx_normalize(
         &self,
-        res: &mut MatZnxBackendMut<'_, B, Rg>,
+        cols: usize,        res: &mut MatZnxBackendMut<'_, B, Rg>,
         res_base2k: usize,
         res_k: usize,
         res_offset: i64,
@@ -59,7 +59,7 @@ impl_mat_znx_delegate!(
         a_col: usize,
         scratch: &mut ScratchArena<'_, B>,
     ) {
-        B::mat_znx_normalize(self, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch);
+        B::mat_znx_normalize(self, cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch);
     }
 );
 
@@ -67,13 +67,13 @@ impl_mat_znx_delegate!(
     MatZnxNormalizeAssign<B, Rg>,
     fn mat_znx_normalize_assign(
         &self,
-        base2k: usize,
+        cols: usize,        base2k: usize,
         k: usize,
         a_offset: i64,
         a: &mut MatZnxBackendMut<'_, B, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, B>,
     ) {
-        B::mat_znx_normalize_assign(self, base2k, k, a_offset, a, a_col, scratch);
+        B::mat_znx_normalize_assign(self, cols, base2k, k, a_offset, a, a_col, scratch);
     }
 );

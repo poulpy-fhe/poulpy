@@ -29,13 +29,13 @@ pub(crate) use operand::{all_blocks, pmat};
 #[cfg(feature = "enable-core")]
 pub(crate) use operand::{all_dft_blocks, cnv_left_column, cnv_right_column, dft_column_mut};
 #[cfg(feature = "enable-core")]
-pub(crate) use operand::{automorphism_map, column_range, columns_mut, columns_ref, empty_like, permute_assign};
+pub(crate) use operand::{column_range, columns_mut, columns_ref, empty_like};
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) use operand::{mat_blocks, scalar_column, svp_column};
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) use sampling::add_encryption_noise;
 #[cfg(feature = "enable-core")]
-pub(crate) use vec_znx::{copy_columns, shift_up, zero_columns};
+pub(crate) use vec_znx::{copy_columns, shift_up};
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) use vec_znx_dft::idft_columns;
 #[cfg(feature = "enable-core")]

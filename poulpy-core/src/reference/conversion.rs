@@ -48,12 +48,14 @@ where
 
     let n: usize = res.n().into();
     module.vec_znx_copy(
+        1,
         &mut res.body,
         0,
         &vec_znx_backend_ref_from_ref::<BE, Standard>(&a.data).window_coeffs(0, 1),
         0,
     );
     module.vec_znx_copy(
+        1,
         &mut res.mask,
         0,
         &vec_znx_backend_ref_from_ref::<BE, Standard>(&a.data).window_coeffs(0, n),
@@ -121,12 +123,13 @@ where
         for (i, lwe) in res.iter_mut().enumerate() {
             let mut lwe = lwe.to_backend_mut();
             module.vec_znx_copy(
+                1,
                 &mut lwe.body,
                 0,
                 &vec_znx_backend_ref_from_ref::<BE, Standard>(&a.data).window_coeffs(i, 1),
                 0,
             );
-            module.vec_znx_rotate(-(i as i64), &mut lwe.mask, 0, &a.data, 1);
+            module.vec_znx_rotate(1, -(i as i64), &mut lwe.mask, 0, &a.data, 1);
         }
     } else {
         let lwe_size = res.first().map(|r| r.size()).unwrap_or(0);
@@ -134,6 +137,7 @@ where
         for (i, lwe) in res.iter_mut().enumerate() {
             let mut lwe = lwe.to_backend_mut();
             module.vec_znx_copy(
+                1,
                 &mut lwe.body,
                 0,
                 &vec_znx_backend_ref_from_ref::<BE, Standard>(&a.data).window_coeffs(i, 1),
@@ -142,10 +146,11 @@ where
             for j in 0..rank {
                 {
                     let mut tmp_mut = tmp.to_backend_mut();
-                    module.vec_znx_rotate(-(i as i64), &mut tmp_mut, 0, &a.data, j + 1);
+                    module.vec_znx_rotate(1, -(i as i64), &mut tmp_mut, 0, &a.data, j + 1);
                 }
                 let tmp_ref = tmp.to_backend_ref();
                 module.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut lwe.mask).window_coeffs(j * n, n),
                     0,
                     &tmp_ref,
@@ -194,10 +199,11 @@ where
         glwe_expand_lwe_matrix_tmp_bytes_reference::<BE, _, _, _>(module, &res, &a)
     );
 
-    module.vec_znx_zero_columns(res.n().as_usize(), &mut res.mask, 0);
+    module.vec_znx_zero(res.n().as_usize(), &mut res.mask, 0);
 
     let (mut tmp, _) = scratch.borrow().take_vec_znx_scratch(n, 1, min_size);
     module.vec_znx_copy(
+        1,
         &mut res.body,
         0,
         &vec_znx_backend_ref_from_ref::<BE, Standard>(&a.data).window_coeffs(0, rows),
@@ -208,11 +214,12 @@ where
         for glwe_col in 0..rank {
             {
                 let mut tmp = tmp.to_backend_mut();
-                module.vec_znx_rotate(-(row as i64), &mut tmp, 0, &a.data, glwe_col + 1);
+                module.vec_znx_rotate(1, -(row as i64), &mut tmp, 0, &a.data, glwe_col + 1);
             }
             let tmp_ref = tmp.to_backend_ref();
             for coeff in 0..n {
                 module.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut res.mask).window_coeffs(row, 1),
                     glwe_col * n + coeff,
                     &vec_znx_backend_ref_from_ref::<BE, Standard>(&tmp_ref).window_coeffs(coeff, 1),
@@ -297,19 +304,21 @@ pub fn glwe_from_lwe_reference<BE, M, R, A>(
         k: lwe.k(),
         rank: 1u32.into(),
     });
-    module.vec_znx_zero(&mut glwe.data, 0);
-    module.vec_znx_zero(&mut glwe.data, 1);
+    module.vec_znx_zero(1, &mut glwe.data, 0);
+    module.vec_znx_zero(1, &mut glwe.data, 1);
 
     let n_lwe: usize = lwe.n().into();
 
     if lwe.base2k() == ksk.base2k() {
         module.vec_znx_copy(
+            1,
             &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut glwe.data).window_coeffs(0, 1),
             0,
             &lwe.body,
             0,
         );
         module.vec_znx_copy(
+            1,
             &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut glwe.data).window_coeffs(0, n_lwe),
             1,
             &lwe.mask,
@@ -317,10 +326,11 @@ pub fn glwe_from_lwe_reference<BE, M, R, A>(
         );
     } else {
         let (mut a_conv, mut scratch_2) = scratch_1.borrow().take_vec_znx_scratch(res.n().as_usize(), 1, lwe.size());
-        module.vec_znx_zero(&mut a_conv, 0);
-        module.vec_znx_copy(&mut a_conv.to_backend_mut().window_coeffs(0, 1), 0, &lwe.body, 0);
+        module.vec_znx_zero(1, &mut a_conv, 0);
+        module.vec_znx_copy(1, &mut a_conv.to_backend_mut().window_coeffs(0, 1), 0, &lwe.body, 0);
 
         module.vec_znx_normalize(
+            1,
             &mut glwe.data,
             ksk.base2k().into(),
             lwe.k().as_usize(),
@@ -332,10 +342,11 @@ pub fn glwe_from_lwe_reference<BE, M, R, A>(
             &mut scratch_2.borrow(),
         );
 
-        module.vec_znx_zero(&mut a_conv, 0);
-        module.vec_znx_copy(&mut a_conv.to_backend_mut().window_coeffs(0, n_lwe), 0, &lwe.mask, 0);
+        module.vec_znx_zero(1, &mut a_conv, 0);
+        module.vec_znx_copy(1, &mut a_conv.to_backend_mut().window_coeffs(0, n_lwe), 0, &lwe.mask, 0);
 
         module.vec_znx_normalize(
+            1,
             &mut glwe.data,
             ksk.base2k().into(),
             lwe.k().as_usize(),
@@ -468,9 +479,9 @@ pub fn ggsw_expand_rows_assign_reference<BE, M, R, Rg: Ring>(
             {
                 let glwe_mi_1: GLWEViewRef<'_, BE, Rg> = res_backend.at_view(row, 0);
                 if same_radix {
-                    module.vec_znx_copy(&mut a_key, 0, &glwe_mi_1.data, 0);
+                    module.vec_znx_copy(1, &mut a_key, 0, &glwe_mi_1.data, 0);
                 } else {
-                    module.vec_znx_normalize_columns(
+                    module.vec_znx_normalize(
                         cols,
                         &mut a_key,
                         tsk_base2k,
@@ -551,13 +562,13 @@ fn ggsw_expand_rows_assign_internal<'a, 'b, R, M, BE: Backend, Rg: Ring>(
 
         let (mut res_big, mut scratch_2) = scratch_1.take_vec_znx_big_scratch(res.n().as_usize(), cols, res_dft.size());
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch_2.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch_2.borrow());
 
-        module.vec_znx_big_add_small_assign(&mut res_big, col, a_0, 0);
+        module.vec_znx_big_add_small_assign(1, &mut res_big, col, a_0, 0);
         let res_big_ref = res_big.to_backend_ref();
 
         let mut res_col: GLWEViewMut<'_, _, Rg> = res.at_view_mut(row, col);
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_col.data,
             res_base2k,

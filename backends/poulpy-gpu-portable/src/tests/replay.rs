@@ -36,6 +36,7 @@ fn read(vector: &Vector) -> Vec<i64> {
 
 fn add_assign(module: &Module<Gpu>, res: &mut Vector, a: &Vector) {
     module.vec_znx_add_assign(
+        1,
         &mut vec_znx_backend_mut::<Gpu, Standard>(res),
         0,
         &vec_znx_backend_ref::<Gpu, Standard>(a),
@@ -48,6 +49,7 @@ fn body(module: &Module<Gpu>, res: &mut Vector, a: &Vector) {
     add_assign(module, res, a);
     let mut dft = module.vec_znx_dft_alloc(N, 1, res.size());
     module.vec_znx_dft_apply(
+        1,
         1,
         0,
         &mut dft.to_backend_mut(),
@@ -306,7 +308,7 @@ fn check_idft_normalize_witness_storage<R: Ring>(module: &Module<Gpu>) {
         set(5);
         let body = || {
             let mut transform = dft.to_backend_mut();
-            module.vec_znx_dft_apply(1, 0, &mut transform, 0, &vec_znx_backend_ref::<Gpu, R>(&src.borrow()), 0);
+            module.vec_znx_dft_apply(1, 1, 0, &mut transform, 0, &vec_znx_backend_ref::<Gpu, R>(&src.borrow()), 0);
             let (mut q, mut r, mut sum) = (q.borrow_mut(), r.borrow_mut(), sum.borrow_mut());
             let witness = if carry {
                 RoundingWitness::Carry(RoundingCarry {
@@ -319,7 +321,20 @@ fn check_idft_normalize_witness_storage<R: Ring>(module: &Module<Gpu>) {
             let mut res = res.borrow_mut();
             let mut dst = vec_znx_backend_mut::<Gpu, R>(&mut res);
             let mut scratch = work.arena().split_at(bytes).0;
-            module.vec_znx_idft_normalize(&mut dst, 8, 6, 0, 0, &mut transform, 0, 8, None, Some(witness), &mut scratch);
+            module.vec_znx_idft_normalize(
+                1,
+                &mut dst,
+                8,
+                6,
+                0,
+                0,
+                &mut transform,
+                0,
+                8,
+                None,
+                &mut [witness],
+                &mut scratch,
+            );
         };
         let mut replay = Replay::<Runtime>::record(body);
         let host = replay.host_events();

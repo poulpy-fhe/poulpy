@@ -31,9 +31,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_automorphism(-7, &mut res, i, &a, i);
-        }
+        module.vec_znx_automorphism(sweep.cols, -7, &mut res, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -57,9 +55,7 @@ pub fn runner_vec_znx_automorphism_assign<B: Backend<ZnxWord = i64>, M: Measurem
 
     bencher.iter(|| {
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_automorphism_assign(-7, &mut res, i, &mut scratch.borrow());
-        }
+        module.vec_znx_automorphism_assign(sweep.cols, -7, &mut res, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });

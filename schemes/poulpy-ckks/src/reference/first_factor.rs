@@ -77,7 +77,7 @@ where
 {
     assert_eq!((res.size(), res.rank()), (a.size(), a.rank()));
     let a_ref = a.to_backend_ref();
-    module.vec_znx_automorphism_columns(
+    module.vec_znx_automorphism(
         a.rank().as_usize() + 1,
         p,
         res.to_backend_mut().data_mut(),
@@ -488,9 +488,9 @@ where
             // the bodies are summed limb by limb, their integer part kept.
             switch_keys.push(first_factor_key(OP, keys, group[0].galois)?.to_backend_ref());
             if index == 0 {
-                module.vec_znx_copy(&mut bodies, 0, grouped.to_backend_ref().data(), 0);
+                module.vec_znx_copy(1, &mut bodies, 0, grouped.to_backend_ref().data(), 0);
             } else {
-                module.vec_znx_add_assign(&mut bodies, 0, grouped.to_backend_ref().data(), 0);
+                module.vec_znx_add_assign(1, &mut bodies, 0, grouped.to_backend_ref().data(), 0);
             }
             if switch_keys.len() == batch || index + 1 == groups {
                 {
@@ -509,6 +509,7 @@ where
         // One inverse transform for the whole factor, the bodies lowered as the keys
         // lower the masks, rounded once to the raised precision.
         module.vec_znx_normalize(
+            1,
             &mut lowered,
             base2k,
             acc_size * base2k,
@@ -522,7 +523,7 @@ where
         dst.set_canonical(true);
         let mut dst_ref = dst.to_backend_mut();
         let lowered_ref = lowered.to_backend_ref();
-        module.vec_znx_idft_normalize_columns(
+        module.vec_znx_idft_normalize(
             2,
             dst_ref.data_mut(),
             base2k,

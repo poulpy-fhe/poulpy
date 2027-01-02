@@ -1201,6 +1201,7 @@ mod finish_tests {
                         input.data_mut().copy_from_slice(source.data());
                         NTT3x42Ifma::vec_znx_idft_normalize(
                             &module,
+                            1,
                             &mut VecZnxToBackendMut::<NTT3x42Ifma>::to_backend_mut(&mut got),
                             base2k,
                             k,
@@ -1209,8 +1210,8 @@ mod finish_tests {
                             &mut input.to_backend_mut(),
                             1,
                             base2k,
-                            (add_size != 0).then_some((&add_ref, 0)),
-                            None,
+                            (add_size != 0).then_some((&add_ref, 0..1)),
+                            &mut [],
                             &mut scratch.arena(),
                         );
                         poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<

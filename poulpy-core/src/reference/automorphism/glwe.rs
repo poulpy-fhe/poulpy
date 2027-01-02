@@ -123,7 +123,7 @@ pub fn glwe_automorphism_reference<BE, M, R, A, Rg: Ring>(
     module.glwe_keyswitch(res, a, &key, scratch);
     let cols = res.rank().as_usize() + 1;
     let mut res_ref = res.to_backend_mut();
-    module.vec_znx_automorphism_columns_assign(cols, p, &mut res_ref.data, 0, &mut scratch.borrow());
+    module.vec_znx_automorphism_assign(cols, p, &mut res_ref.data, 0, &mut scratch.borrow());
 }
 
 pub fn glwe_automorphism_assign_reference<BE, M, R, Rg: Ring>(
@@ -150,7 +150,7 @@ pub fn glwe_automorphism_assign_reference<BE, M, R, Rg: Ring>(
 
     let cols = res.rank().as_usize() + 1;
     let mut res_ref = res.to_backend_mut();
-    module.vec_znx_automorphism_columns_assign(cols, p, &mut res_ref.data, 0, &mut scratch.borrow());
+    module.vec_znx_automorphism_assign(cols, p, &mut res_ref.data, 0, &mut scratch.borrow());
 }
 
 pub fn glwe_automorphism_add_reference<BE, M, R, A, Rg: Ring>(
@@ -206,20 +206,20 @@ pub fn glwe_automorphism_add_reference<BE, M, R, A, Rg: Ring>(
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(1, &mut res_big, 0, live, 0);
         }
 
-        module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
+        module.vec_znx_big_automorphism_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_columns_assign(cols, &mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(cols, &mut res_big, 0, live, 0);
         }
 
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_ref.data,
             res_base2k,
@@ -285,14 +285,14 @@ pub fn glwe_automorphism_add_assign_reference<BE, M, R, Rg: Ring>(
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(1, &mut res_big, 0, live, 0);
         }
 
-        module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
+        module.vec_znx_big_automorphism_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_columns_assign(cols, &mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(cols, &mut res_big, 0, live, 0);
         }
         drop(live);
         drop(res_norm);
@@ -300,7 +300,7 @@ pub fn glwe_automorphism_add_assign_reference<BE, M, R, Rg: Ring>(
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_ref.data,
             res_base2k,
@@ -370,20 +370,20 @@ pub fn glwe_automorphism_sub_reference<BE, M, R, A, Rg: Ring>(
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
 
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(1, &mut res_big, 0, live, 0);
         }
-        module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
+        module.vec_znx_big_automorphism_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_sub_small_columns_assign(cols, &mut res_big, 0, live, 0);
+            module.vec_znx_big_sub_small_assign(cols, &mut res_big, 0, live, 0);
         }
 
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_ref.data,
             res_base2k,
@@ -453,20 +453,20 @@ pub fn glwe_automorphism_sub_negate_reference<BE, M, R, A, Rg: Ring>(
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
 
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(1, &mut res_big, 0, live, 0);
         }
-        module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
+        module.vec_znx_big_automorphism_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_sub_small_negate_columns_assign(cols, &mut res_big, 0, live, 0);
+            module.vec_znx_big_sub_small_negate_assign(cols, &mut res_big, 0, live, 0);
         }
 
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_ref.data,
             res_base2k,
@@ -533,14 +533,14 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
 
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(1, &mut res_big, 0, live, 0);
         }
-        module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
+        module.vec_znx_big_automorphism_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_sub_small_columns_assign(cols, &mut res_big, 0, live, 0);
+            module.vec_znx_big_sub_small_assign(cols, &mut res_big, 0, live, 0);
         }
         drop(live);
         drop(res_norm);
@@ -548,7 +548,7 @@ pub fn glwe_automorphism_sub_assign_reference<BE, M, R, Rg: Ring>(
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_ref.data,
             res_base2k,
@@ -615,14 +615,14 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
             .borrow()
             .take_vec_znx_big_scratch(res.n().as_usize(), cols, output_size);
         let res_dft_ref = res_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
+        module.vec_znx_idft_apply(cols, &mut res_big, 0, &res_dft_ref, 0, &mut scratch.borrow());
 
         if let Some(live) = &live {
-            module.vec_znx_big_add_small_assign(&mut res_big, 0, live, 0);
+            module.vec_znx_big_add_small_assign(1, &mut res_big, 0, live, 0);
         }
-        module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
+        module.vec_znx_big_automorphism_assign(cols, p, &mut res_big, 0, &mut scratch.borrow());
         if let Some(live) = &live {
-            module.vec_znx_big_sub_small_negate_columns_assign(cols, &mut res_big, 0, live, 0);
+            module.vec_znx_big_sub_small_negate_assign(cols, &mut res_big, 0, live, 0);
         }
         drop(live);
         drop(res_norm);
@@ -630,7 +630,7 @@ pub fn glwe_automorphism_sub_negate_assign_reference<BE, M, R, Rg: Ring>(
         let res_big_ref = res_big.to_backend_ref();
         res.set_canonical(true);
         let mut res_ref = res.to_backend_mut();
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             cols,
             &mut res_ref.data,
             res_base2k,
@@ -805,7 +805,7 @@ pub fn glwe_automorphism_many_reference<BE, R, A, Rg: Ring>(
                     .take_vec_znx_dft_scratch(res.n().as_usize(), cols, gglwe_product_output_size(res, &a, &key));
             glwe_keyswitch_from_operand(module, res, &mut res_dft, &a, &a_dft, &key, &mut scratch_3);
             let mut res_ref = res.to_backend_mut();
-            module.vec_znx_automorphism_columns_assign(cols, p, &mut res_ref.data, 0, &mut scratch_3.borrow());
+            module.vec_znx_automorphism_assign(cols, p, &mut res_ref.data, 0, &mut scratch_3.borrow());
         }
     }
 }

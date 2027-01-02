@@ -6,6 +6,16 @@
 //! All extension points in this module are `unsafe` because implementations
 //! must uphold the backend safety contract.
 //!
+//! # Columns
+//!
+//! A method that takes `cols` serves that many consecutive columns, as the
+//! [API contracts](crate::api#columns) state. A backend whose kernels take one
+//! column runs them through [`for_each_column`](crate::oep::for_each_column),
+//! which checks every column before the first call. A backend that serves them
+//! at once checks them with [`check_columns`](crate::oep::check_columns), and
+//! its result must be that of one call per column. The scratch queries do not
+//! take `cols`.
+//!
 //! # Derived operations and the implementation order
 //!
 //! Required methods form the backend implementation surface. Operations with

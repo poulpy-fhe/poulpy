@@ -222,6 +222,7 @@ where
             for col_in in 0..m.cols_in() {
                 for col in 0..m.cols_out() {
                     module.vec_znx_fill_uniform_source(
+                        1,
                         50,
                         m.size() * 50,
                         &mut MatZnxAtBackendMut::<BE, Standard>::at_backend_mut(m, row, col_in),

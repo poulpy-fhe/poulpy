@@ -88,7 +88,7 @@ pub fn test_vec_znx_zero_matches_wrapper<
             for limb in 0..size {
                 expected.at_mut(col_i, limb).fill(0);
             }
-            module_test.vec_znx_zero(&mut vec_znx_backend_mut::<BT, Rg>(&mut backend), col_i);
+            module_test.vec_znx_zero(1, &mut vec_znx_backend_mut::<BT, Rg>(&mut backend), col_i);
 
             assert_eq!(expected, download_vec_znx::<BT, Rg>(&backend));
         }
@@ -112,6 +112,7 @@ pub fn test_vec_znx_add_scalar_assign<BR: crate::test_suite::TestBackend<Rg>, BT
     let mut b_ref = module_ref.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, Rg>::as_vec_znx_backend_mut(&mut b_ref),
@@ -134,6 +135,7 @@ pub fn test_vec_znx_add_scalar_assign<BR: crate::test_suite::TestBackend<Rg>, BT
 
         for i in 0..cols {
             module_ref.vec_znx_add_scalar_assign(
+                1,
                 &mut vec_znx_backend_mut::<BR, Rg>(&mut rest_ref_backend),
                 i,
                 res_size - 1,
@@ -141,6 +143,7 @@ pub fn test_vec_znx_add_scalar_assign<BR: crate::test_suite::TestBackend<Rg>, BT
                 i,
             );
             module_test.vec_znx_add_scalar_assign(
+                1,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                 i,
                 res_size - 1,
@@ -200,6 +203,7 @@ pub fn test_vec_znx_add_matches_reference<
 
                 for col_i in 0..cols {
                     module_ref.vec_znx_add(
+                        1,
                         &mut vec_znx_backend_mut::<BR, Rg>(&mut wrapper_backend),
                         col_i,
                         &vec_znx_backend_ref::<BR, Rg>(&a_ref),
@@ -208,6 +212,7 @@ pub fn test_vec_znx_add_matches_reference<
                         col_i,
                     );
                     module_test.vec_znx_add(
+                        1,
                         &mut vec_znx_backend_mut::<BT, Rg>(&mut backend_owned),
                         col_i,
                         &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -260,12 +265,14 @@ pub fn test_vec_znx_add_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
 
             for i in 0..cols {
                 module_ref.vec_znx_add_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     i,
                     &vec_znx_backend_ref::<BR, Rg>(&a_ref),
                     i,
                 );
                 module_test.vec_znx_add_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -315,12 +322,14 @@ pub fn test_vec_znx_add_assign_matches_wrapper<
 
             for col_i in 0..cols {
                 module_test.vec_znx_add_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut wrapper_backend),
                     col_i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_backend),
                     col_i,
                 );
                 module_test.vec_znx_add_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut backend_backend),
                     col_i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_backend),
@@ -369,6 +378,7 @@ pub fn test_vec_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             // Normalize on c
             for i in 0..cols {
                 module_ref.vec_znx_automorphism(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     i,
@@ -376,6 +386,7 @@ pub fn test_vec_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     i,
                 );
                 module_test.vec_znx_automorphism(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     i,
@@ -395,6 +406,7 @@ pub fn test_vec_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: cra
             // Normalize on c
             for i in 0..cols {
                 module_ref.vec_znx_automorphism(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     i,
@@ -402,6 +414,7 @@ pub fn test_vec_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     i,
                 );
                 module_test.vec_znx_automorphism(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     i,
@@ -454,12 +467,14 @@ pub fn test_vec_znx_automorphism_assign<
         // Normalize on c
         for i in 0..cols {
             module_ref.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                 i,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                 i,
@@ -477,12 +492,14 @@ pub fn test_vec_znx_automorphism_assign<
         // Normalize on c
         for i in 0..cols {
             module_ref.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                 i,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_automorphism_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                 i,
@@ -529,12 +546,14 @@ pub fn test_vec_znx_copy<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test
             // Reference
             for i in 0..cols {
                 module_ref.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_0_backend),
                     i,
                     &vec_znx_backend_ref::<BR, Rg>(&a_ref),
                     i,
                 );
                 module_test.vec_znx_copy(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_1_backend),
                     i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -582,12 +601,14 @@ pub fn test_vec_znx_copy_matches_wrapper<
             let mut backend_backend = upload_vec_znx::<BT, Rg>(&backend);
 
             module_test.vec_znx_copy(
+                1,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut wrapper_backend),
                 res_col,
                 &vec_znx_backend_ref::<BT, Rg>(&a_backend),
                 a_col,
             );
             module_test.vec_znx_copy(
+                1,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut backend_backend),
                 res_col,
                 &vec_znx_backend_ref::<BT, Rg>(&a_backend),
@@ -619,6 +640,7 @@ pub fn test_scalar_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: 
     let mut a_ref = module_ref.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, Rg>::as_vec_znx_backend_mut(&mut a_ref),
@@ -634,6 +656,7 @@ pub fn test_scalar_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: 
     let mut res_test_backend = module_test.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, Rg>::as_vec_znx_backend_mut(&mut res_ref_backend),
@@ -643,6 +666,7 @@ pub fn test_scalar_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: 
     }
     for col in 0..cols {
         module_test.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BT, Rg>::as_vec_znx_backend_mut(&mut res_test_backend),
@@ -654,6 +678,7 @@ pub fn test_scalar_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: 
     for p in [-5, 5] {
         for i in 0..cols {
             module_ref.scalar_znx_automorphism(
+                1,
                 p,
                 &mut scalar_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                 i,
@@ -661,6 +686,7 @@ pub fn test_scalar_znx_automorphism<BR: crate::test_suite::TestBackend<Rg>, BT: 
                 i,
             );
             module_test.scalar_znx_automorphism(
+                1,
                 p,
                 &mut scalar_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                 i,
@@ -710,6 +736,7 @@ pub fn test_vec_znx_mul_xp_minus_one<BR: crate::test_suite::TestBackend, BT: cra
             // Normalize on c
             for i in 0..cols {
                 module_ref.vec_znx_mul_xp_minus_one(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                     i,
@@ -717,6 +744,7 @@ pub fn test_vec_znx_mul_xp_minus_one<BR: crate::test_suite::TestBackend, BT: cra
                     i,
                 );
                 module_test.vec_znx_mul_xp_minus_one(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                     i,
@@ -736,6 +764,7 @@ pub fn test_vec_znx_mul_xp_minus_one<BR: crate::test_suite::TestBackend, BT: cra
             // Normalize on c
             for i in 0..cols {
                 module_ref.vec_znx_mul_xp_minus_one(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                     i,
@@ -743,6 +772,7 @@ pub fn test_vec_znx_mul_xp_minus_one<BR: crate::test_suite::TestBackend, BT: cra
                     i,
                 );
                 module_test.vec_znx_mul_xp_minus_one(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                     i,
@@ -789,12 +819,14 @@ pub fn test_vec_znx_mul_xp_minus_one_assign<BR: crate::test_suite::TestBackend, 
 
         for i in 0..cols {
             module_ref.vec_znx_mul_xp_minus_one_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                 i,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_mul_xp_minus_one_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                 i,
@@ -811,12 +843,14 @@ pub fn test_vec_znx_mul_xp_minus_one_assign<BR: crate::test_suite::TestBackend, 
 
         for i in 0..cols {
             module_ref.vec_znx_mul_xp_minus_one_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                 i,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_mul_xp_minus_one_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                 i,
@@ -863,12 +897,14 @@ pub fn test_vec_znx_negate<BR: crate::test_suite::TestBackend<Rg>, BT: crate::te
 
             for i in 0..cols {
                 module_ref.vec_znx_negate(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     i,
                     &vec_znx_backend_ref::<BR, Rg>(&a_ref),
                     i,
                 );
                 module_test.vec_znx_negate(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -916,12 +952,14 @@ pub fn test_vec_znx_negate_matches_wrapper<
             let mut backend_backend = upload_vec_znx::<BT, Rg>(&backend);
 
             module_test.vec_znx_negate(
+                1,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut wrapper_backend),
                 res_col,
                 &vec_znx_backend_ref::<BT, Rg>(&a_backend),
                 a_col,
             );
             module_test.vec_znx_negate(
+                1,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut backend_backend),
                 res_col,
                 &vec_znx_backend_ref::<BT, Rg>(&a_backend),
@@ -960,8 +998,8 @@ pub fn test_vec_znx_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT: cr
         let mut res_test_backend = upload_vec_znx::<BT, Rg>(&res_test);
 
         for i in 0..cols {
-            module_ref.vec_znx_negate_assign(&mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend), i);
-            module_test.vec_znx_negate_assign(&mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend), i);
+            module_ref.vec_znx_negate_assign(1, &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend), i);
+            module_test.vec_znx_negate_assign(1, &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend), i);
         }
 
         assert_eq!(
@@ -996,8 +1034,8 @@ pub fn test_vec_znx_negate_assign_matches_wrapper<
             backend.data_mut().copy_from_slice(wrapper.data());
             let mut backend_backend = upload_vec_znx::<BT, Rg>(&backend);
 
-            module_test.vec_znx_negate_assign(&mut vec_znx_backend_mut::<BT, Rg>(&mut wrapper_backend), col_i);
-            module_test.vec_znx_negate_assign(&mut vec_znx_backend_mut::<BT, Rg>(&mut backend_backend), col_i);
+            module_test.vec_znx_negate_assign(1, &mut vec_znx_backend_mut::<BT, Rg>(&mut wrapper_backend), col_i);
+            module_test.vec_znx_negate_assign(1, &mut vec_znx_backend_mut::<BT, Rg>(&mut backend_backend), col_i);
 
             assert_eq!(
                 download_vec_znx::<BT, Rg>(&wrapper_backend),
@@ -1042,6 +1080,7 @@ pub fn test_vec_znx_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: crate:
                 // Reference
                 for i in 0..cols {
                     module_ref.vec_znx_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                         base2k,
                         res_size * base2k,
@@ -1053,6 +1092,7 @@ pub fn test_vec_znx_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: crate:
                         &mut scratch_ref.arena(),
                     );
                     module_test.vec_znx_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                         base2k,
                         res_size * base2k,
@@ -1081,6 +1121,7 @@ pub fn test_vec_znx_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: crate:
                 module_test.vec_znx_fill_uniform_source_all(base2k, res_size * base2k, &mut res_test_backend, &mut source);
                 for i in 0..cols {
                     module_ref.vec_znx_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                         res_base,
                         res_k,
@@ -1092,6 +1133,7 @@ pub fn test_vec_znx_normalize<BR: crate::test_suite::TestBackend<Rg>, BT: crate:
                         &mut scratch_ref.arena(),
                     );
                     module_test.vec_znx_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                         res_base,
                         res_k,
@@ -1145,6 +1187,7 @@ pub fn test_vec_znx_normalize_assign<BR: crate::test_suite::TestBackend<Rg>, BT:
         // Reference
         for i in 0..cols {
             module_ref.vec_znx_normalize_assign(
+                1,
                 base2k,
                 res_k,
                 0,
@@ -1153,6 +1196,7 @@ pub fn test_vec_znx_normalize_assign<BR: crate::test_suite::TestBackend<Rg>, BT:
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_normalize_assign(
+                1,
                 base2k,
                 res_k,
                 0,
@@ -1201,6 +1245,7 @@ pub fn test_vec_znx_rotate<BR: crate::test_suite::TestBackend, BT: crate::test_s
             // Normalize on c
             for i in 0..cols {
                 module_ref.vec_znx_rotate(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                     i,
@@ -1208,6 +1253,7 @@ pub fn test_vec_znx_rotate<BR: crate::test_suite::TestBackend, BT: crate::test_s
                     i,
                 );
                 module_test.vec_znx_rotate(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                     i,
@@ -1227,6 +1273,7 @@ pub fn test_vec_znx_rotate<BR: crate::test_suite::TestBackend, BT: crate::test_s
             // Normalize on c
             for i in 0..cols {
                 module_ref.vec_znx_rotate(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                     i,
@@ -1234,6 +1281,7 @@ pub fn test_vec_znx_rotate<BR: crate::test_suite::TestBackend, BT: crate::test_s
                     i,
                 );
                 module_test.vec_znx_rotate(
+                    1,
                     p,
                     &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                     i,
@@ -1282,12 +1330,14 @@ pub fn test_vec_znx_rotate_assign<BR: crate::test_suite::TestBackend, BT: crate:
         // Normalize on c
         for i in 0..cols {
             module_ref.vec_znx_rotate_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                 i,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_rotate_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                 i,
@@ -1305,12 +1355,14 @@ pub fn test_vec_znx_rotate_assign<BR: crate::test_suite::TestBackend, BT: crate:
         // Normalize on c
         for i in 0..cols {
             module_ref.vec_znx_rotate_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BR, Standard>(&mut res_ref_backend),
                 i,
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_rotate_assign(
+                1,
                 p,
                 &mut vec_znx_backend_mut::<BT, Standard>(&mut res_test_backend),
                 i,
@@ -1343,7 +1395,7 @@ pub fn test_vec_znx_fill_uniform<B: crate::test_suite::TestBackend<Rg>, Rg: Ring
     (0..cols).for_each(|col_i| {
         let host_init = VecZnx::alloc(params.n, cols, size);
         let mut a = upload_vec_znx::<B, Rg>(&host_init);
-        module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<B, Rg>(&mut a), col_i, &mut source);
+        module.vec_znx_fill_uniform_source(1, base2k, k, &mut vec_znx_backend_mut::<B, Rg>(&mut a), col_i, &mut source);
         let a = download_vec_znx::<B, Rg>(&a);
         (0..cols).for_each(|col_j| {
             if col_j != col_i {
@@ -1402,6 +1454,7 @@ pub fn test_vec_znx_fill_uniform<B: crate::test_suite::TestBackend<Rg>, Rg: Ring
                     }
 
                     module.vec_znx_fill_uniform_source(
+                        1,
                         base2k,
                         k,
                         &mut vec_znx_backend_mut::<B, Rg>(&mut actual),
@@ -1470,6 +1523,7 @@ pub fn test_vec_znx_lsh<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
                 // Reference
                 for i in 0..cols {
                     module_ref.vec_znx_lsh(
+                        1,
                         base2k,
                         k,
                         &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
@@ -1479,6 +1533,7 @@ pub fn test_vec_znx_lsh<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
                         &mut scratch_ref.arena(),
                     );
                     module_test.vec_znx_lsh(
+                        1,
                         base2k,
                         k,
                         &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
@@ -1535,6 +1590,7 @@ pub fn test_vec_znx_lsh_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
 
             for i in 0..cols {
                 module_ref.vec_znx_lsh_assign(
+                    1,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
@@ -1542,6 +1598,7 @@ pub fn test_vec_znx_lsh_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
                     &mut scratch_ref.arena(),
                 );
                 module_test.vec_znx_lsh_assign(
+                    1,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
@@ -1599,6 +1656,7 @@ pub fn test_vec_znx_rsh<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
                 // Reference
                 for i in 0..cols {
                     module_ref.vec_znx_rsh(
+                        1,
                         base2k,
                         k,
                         &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
@@ -1608,6 +1666,7 @@ pub fn test_vec_znx_rsh<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
                         &mut scratch_ref.arena(),
                     );
                     module_test.vec_znx_rsh(
+                        1,
                         base2k,
                         k,
                         &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
@@ -1664,6 +1723,7 @@ pub fn test_vec_znx_rsh_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
 
             for i in 0..cols {
                 module_ref.vec_znx_rsh_assign(
+                    1,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
@@ -1671,6 +1731,7 @@ pub fn test_vec_znx_rsh_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
                     &mut scratch_ref.arena(),
                 );
                 module_test.vec_znx_rsh_assign(
+                    1,
                     base2k,
                     k,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
@@ -1734,6 +1795,7 @@ pub fn test_vec_znx_sub<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
                 // Reference
                 for i in 0..cols {
                     module_test.vec_znx_sub(
+                        1,
                         &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                         i,
                         &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -1742,6 +1804,7 @@ pub fn test_vec_znx_sub<BR: crate::test_suite::TestBackend<Rg>, BT: crate::test_
                         i,
                     );
                     module_ref.vec_znx_sub(
+                        1,
                         &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                         i,
                         &vec_znx_backend_ref::<BR, Rg>(&a_ref),
@@ -1795,12 +1858,14 @@ pub fn test_vec_znx_sub_assign<BR: crate::test_suite::TestBackend<Rg>, BT: crate
 
             for i in 0..cols {
                 module_test.vec_znx_sub_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_test),
                     i,
                 );
                 module_ref.vec_znx_sub_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     i,
                     &vec_znx_backend_ref::<BR, Rg>(&a_ref),
@@ -1849,12 +1914,14 @@ pub fn test_vec_znx_sub_negate_assign<BR: crate::test_suite::TestBackend<Rg>, BT
 
             for i in 0..cols {
                 module_test.vec_znx_sub_negate_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     i,
                     &vec_znx_backend_ref::<BT, Rg>(&a_test),
                     i,
                 );
                 module_ref.vec_znx_sub_negate_assign(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     i,
                     &vec_znx_backend_ref::<BR, Rg>(&a_ref),
@@ -1899,12 +1966,14 @@ pub fn test_vec_znx_ci_embed_trace<
             let mut embedded_test = upload_vec_znx::<BT, Standard>(&download_vec_znx::<BR, Standard>(&embedded_ref));
             for col in 0..cols {
                 module_ref.vec_znx_ci_embed(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Standard>(&mut embedded_ref),
                     col,
                     &vec_znx_backend_ref::<BR, ConjugateInvariant>(&a_ref),
                     col,
                 );
                 module_test.vec_znx_ci_embed(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Standard>(&mut embedded_test),
                     col,
                     &vec_znx_backend_ref::<BT, ConjugateInvariant>(&a_test),
@@ -1939,18 +2008,21 @@ pub fn test_vec_znx_ci_embed_trace<
             let mut round_trip = module_ref.vec_znx_alloc::<ConjugateInvariant>(half, cols, res_size);
             for col in 0..cols {
                 module_ref.vec_znx_ci_trace(
+                    1,
                     &mut vec_znx_backend_mut::<BR, ConjugateInvariant>(&mut traced_ref),
                     col,
                     &vec_znx_backend_ref::<BR, Standard>(&b_ref),
                     col,
                 );
                 module_test.vec_znx_ci_trace(
+                    1,
                     &mut vec_znx_backend_mut::<BT, ConjugateInvariant>(&mut traced_test),
                     col,
                     &vec_znx_backend_ref::<BT, Standard>(&b_test),
                     col,
                 );
                 module_ref.vec_znx_ci_trace(
+                    1,
                     &mut vec_znx_backend_mut::<BR, ConjugateInvariant>(&mut round_trip),
                     col,
                     &vec_znx_backend_ref::<BR, Standard>(&embedded_ref),
@@ -1999,6 +2071,7 @@ pub fn test_scalar_znx_ci_embed<
     let mut a_ref = module_ref.scalar_znx_alloc::<ConjugateInvariant>(half, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, ConjugateInvariant>::as_vec_znx_backend_mut(&mut a_ref),
@@ -2012,12 +2085,14 @@ pub fn test_scalar_znx_ci_embed<
     let mut res_test = module_test.scalar_znx_alloc(n, cols);
     for col in 0..cols {
         module_ref.scalar_znx_ci_embed(
+            1,
             &mut scalar_znx_backend_mut::<BR, Standard>(&mut res_ref),
             col,
             &scalar_znx_backend_ref::<BR, ConjugateInvariant>(&a_ref),
             col,
         );
         module_test.scalar_znx_ci_embed(
+            1,
             &mut scalar_znx_backend_mut::<BT, Standard>(&mut res_test),
             col,
             &scalar_znx_backend_ref::<BT, ConjugateInvariant>(&a_test),
@@ -2069,12 +2144,14 @@ pub fn test_vec_znx_switch_ring<BR: crate::test_suite::TestBackend<Rg>, BT: crat
 
                     for i in 0..cols {
                         module_ref.vec_znx_switch_ring(
+                            1,
                             &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                             i,
                             &vec_znx_backend_ref::<BR, Rg>(&a_ref),
                             i,
                         );
                         module_test.vec_znx_switch_ring(
+                            1,
                             &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                             i,
                             &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -2126,12 +2203,14 @@ pub fn test_vec_znx_switch_ring_matches_wrapper<
                 let mut backend_backend = upload_vec_znx::<BT, Rg>(&backend);
 
                 module_test.vec_znx_switch_ring(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut wrapper_backend),
                     res_col,
                     &vec_znx_backend_ref::<BT, Rg>(&a_backend),
                     a_col,
                 );
                 module_test.vec_znx_switch_ring(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut backend_backend),
                     res_col,
                     &vec_znx_backend_ref::<BT, Rg>(&a_backend),
@@ -2243,6 +2322,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                             let mut res_test = module_test.vec_znx_alloc(n, cols, dnum * r);
                             for col in 0..cols {
                                 module_ref.vec_znx_gadget_decompose(
+                                    1,
                                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref),
                                     col,
                                     &vec_znx_backend_ref::<BR, Rg>(&a_ref),
@@ -2252,6 +2332,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                                     &mut scratch_ref.arena(),
                                 );
                                 module_test.vec_znx_gadget_decompose(
+                                    1,
                                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test),
                                     col,
                                     &vec_znx_backend_ref::<BT, Rg>(&a_test),
@@ -2297,6 +2378,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                             for col in 0..cols {
                                 let mut want = module_ref.vec_znx_alloc(n, 1, size);
                                 module_ref.vec_znx_normalize(
+                                    1,
                                     &mut vec_znx_backend_mut::<BR, Rg>(&mut want),
                                     base2k,
                                     gadget_k,
@@ -2312,6 +2394,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                                 for q in 0..dnum {
                                     let block = vec_znx_backend_ref::<BR, Rg>(&res_ref).window_limbs(q * r, 1, r);
                                     module_ref.vec_znx_normalize(
+                                        1,
                                         &mut vec_znx_backend_mut::<BR, Rg>(&mut term),
                                         base2k,
                                         gadget_k,
@@ -2323,6 +2406,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                                         &mut scratch_normalize.arena(),
                                     );
                                     module_ref.vec_znx_add_assign(
+                                        1,
                                         &mut vec_znx_backend_mut::<BR, Rg>(&mut sum),
                                         0,
                                         &vec_znx_backend_ref::<BR, Rg>(&term),
@@ -2331,6 +2415,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                                 }
                                 let mut have = module_ref.vec_znx_alloc(n, 1, size);
                                 module_ref.vec_znx_normalize(
+                                    1,
                                     &mut vec_znx_backend_mut::<BR, Rg>(&mut have),
                                     base2k,
                                     gadget_k,
@@ -2372,6 +2457,7 @@ pub fn test_vec_znx_gadget_decompose<BR: crate::test_suite::TestBackend<Rg>, BT:
                                             vec_znx_backend_mut::<BT, Rg>(&mut wide_test).window_limbs(1, step, dnum * r);
                                         let a_view = vec_znx_backend_ref::<BT, Rg>(&a_wide_test).window_limbs(1, step, a_size);
                                         module_test.vec_znx_gadget_decompose(
+                                            1,
                                             &mut view,
                                             0,
                                             &a_view,

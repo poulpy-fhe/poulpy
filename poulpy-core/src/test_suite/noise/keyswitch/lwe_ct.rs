@@ -122,6 +122,7 @@ where
 
     let mut lwe_pt_want: LWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.lwe_plaintext_alloc_from_infos(&lwe_out_infos);
     module.vec_znx_normalize(
+        1,
         &mut vec_znx_backend_mut::<BE, Standard>(&mut lwe_pt_want.data),
         out_base2k,
         lwe_out_infos.k.as_usize(),

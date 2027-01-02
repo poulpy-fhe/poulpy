@@ -1053,7 +1053,6 @@ enum Origin {
 
 /// What a normalization does with its digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(not(feature = "enable-core"), allow(dead_code))]
 pub(crate) enum Store {
     Replace,
     /// Each limb gains its digit.

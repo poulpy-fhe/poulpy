@@ -289,6 +289,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn cnv_by_const_apply(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -299,16 +300,18 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = (module, scratch);
-        ntt4x30_cnv_by_const_apply_portable::<Self, SerialTaskExecutor, Rg>(
-            cnv_offset,
-            res,
-            res_col,
-            a,
-            a_col,
-            b,
-            b_col,
-            &mut [],
-        );
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            ntt4x30_cnv_by_const_apply_portable::<Self, SerialTaskExecutor, Rg>(
+                cnv_offset,
+                res,
+                res_col,
+                a,
+                a_col,
+                b,
+                b_col,
+                &mut [],
+            );
+        });
     }
 
     fn cnv_by_const_apply_add_tmp_bytes(
@@ -324,6 +327,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn cnv_by_const_apply_add(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -334,21 +338,24 @@ where
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = (module, scratch);
-        ntt4x30_cnv_by_const_apply_add_portable::<Self, SerialTaskExecutor, Rg>(
-            cnv_offset,
-            res,
-            res_col,
-            a,
-            a_col,
-            b,
-            b_col,
-            &mut [],
-        );
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            ntt4x30_cnv_by_const_apply_add_portable::<Self, SerialTaskExecutor, Rg>(
+                cnv_offset,
+                res,
+                res_col,
+                a,
+                a_col,
+                b,
+                b_col,
+                &mut [],
+            );
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
     fn cnv_apply_dft(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -356,12 +363,21 @@ where
         a_col: usize,
         b: &poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
         b_col: usize,
+        b_step: usize,
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        fused::convolve::<NTT4x30Avx512, Rg, Self, SerialTaskExecutor, false, false>(
-            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        poulpy_hal::oep::for_each_cnv_column(
+            cols,
+            (res_col, res.cols()),
+            (a_col, a.cols()),
+            (b_col, b_step, b.cols()),
+            |[res_col, a_col, b_col]| {
+                fused::convolve::<NTT4x30Avx512, Rg, Self, SerialTaskExecutor, false, false>(
+                    module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+                );
+            },
         );
     }
 
@@ -378,6 +394,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn cnv_apply_dft_add(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -385,25 +402,37 @@ where
         a_col: usize,
         b: &poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
         b_col: usize,
+        b_step: usize,
         b_galois: i64,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
         let _ = scratch;
-        fused::convolve::<NTT4x30Avx512, Rg, Self, SerialTaskExecutor, false, true>(
-            module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+        poulpy_hal::oep::for_each_cnv_column(
+            cols,
+            (res_col, res.cols()),
+            (a_col, a.cols()),
+            (b_col, b_step, b.cols()),
+            |[res_col, a_col, b_col]| {
+                fused::convolve::<NTT4x30Avx512, Rg, Self, SerialTaskExecutor, false, true>(
+                    module, cnv_offset, res, res_col, a, a_col, a_col, b, b_col, b_col, b_galois,
+                );
+            },
         );
     }
 
     fn cnv_apply_dft_sum(
         module: &Module<Self>,
+        cols: usize,
         cnv_offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
-        terms: &[CnvDftAccTerm<'_, Self, Rg>],
+        terms: &mut [CnvDftAccTerm<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let _ = scratch;
-        fused::cnv_apply_dft_sum::<NTT4x30Avx512, Rg, Self, SerialTaskExecutor>(module, cnv_offset, res, res_col, terms);
+        poulpy_hal::oep::cnv_apply_dft_sum_each(cols, res, res_col, terms, scratch, |res, res_col, terms, scratch| {
+            let _ = scratch;
+            fused::cnv_apply_dft_sum::<NTT4x30Avx512, Rg, Self, SerialTaskExecutor>(module, cnv_offset, res, res_col, terms);
+        });
     }
 
     fn cnv_pairwise_apply_dft_tmp_bytes(
@@ -472,22 +501,28 @@ where
 {
     fn svp_ppol_prepare(
         module: &Module<Self>,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &ScalarZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::ntt4x30_avx512::svp::svp_ppol_prepare(module, res, res_col, a, a_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::svp::svp_ppol_prepare(module, res, res_col, a, a_col);
+        });
     }
 
     fn svp_ppol_copy(
         _module: &Module<Self>,
+        cols: usize,
         res: &mut SvpPPolBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::ntt4x30_avx512::svp::svp_ppol_copy(res, res_col, a, a_col);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::svp::svp_ppol_copy(res, res_col, a, a_col);
+        });
     }
 
     fn svp_apply_dft_tmp_bytes(module: &Module<Self>, _b_size: usize) -> usize {
@@ -497,6 +532,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn svp_apply_dft(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
@@ -505,31 +541,53 @@ where
         b_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let bytes = crate::ntt4x30_avx512::svp::svp_apply_dft_tmp_bytes(res.n());
-        let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        crate::ntt4x30_avx512::svp::svp_apply_dft(module, res, res_col, a, a_col, b, b_col, tmp);
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                let bytes = crate::ntt4x30_avx512::svp::svp_apply_dft_tmp_bytes(res.n());
+                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
+                crate::ntt4x30_avx512::svp::svp_apply_dft(module, res, res_col, a, a_col, b, b_col, tmp);
+            },
+        );
     }
 
     fn svp_apply_dft_to_dft(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
+        a_step: usize,
         b: &VecZnxDftBackendRef<'_, Self, Rg>,
         b_col: usize,
     ) {
-        crate::ntt4x30_avx512::svp::svp_apply_dft_to_dft(module, res, res_col, a, a_col, b, b_col);
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, a_step, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                crate::ntt4x30_avx512::svp::svp_apply_dft_to_dft(module, res, res_col, a, a_col, b, b_col);
+            },
+        );
     }
 
     fn svp_apply_dft_to_dft_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &SvpPPolBackendRef<'_, Self, Rg>,
         a_col: usize,
+        a_step: usize,
     ) {
-        crate::ntt4x30_avx512::svp::svp_apply_dft_to_dft_assign(module, res, res_col, a, a_col);
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, a_step, a.cols())],
+            |[res_col, a_col]| {
+                crate::ntt4x30_avx512::svp::svp_apply_dft_to_dft_assign(module, res, res_col, a, a_col);
+            },
+        );
     }
 }
 
@@ -562,6 +620,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_idft_normalize(
         module: &Module<Self>,
+        cols: usize,
         res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -570,12 +629,13 @@ where
         a: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         a_col: usize,
         a_base2k: usize,
-        addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, usize)>,
-        witness: Option<RoundingWitness<'_, Self, Rg>>,
+        addend: Option<(&VecZnxBackendRef<'_, Self, Rg>, std::ops::Range<usize>)>,
+        witnesses: &mut [RoundingWitness<'_, Self, Rg>],
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        check_idft_normalize::<Self, Rg>(
+        poulpy_hal::oep::vec_znx_idft_normalize_each(
             module,
+            cols,
             res,
             res_base2k,
             res_k,
@@ -585,50 +645,68 @@ where
             a_col,
             a_base2k,
             addend,
-            witness.as_ref(),
-            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
-            <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+            witnesses,
             scratch,
-        );
-        let n = a.n();
-        let arena = scratch.borrow();
-        let (tmp, _) = take_host_typed::<Self, u64>(arena, 4 * n);
-        crate::ntt4x30_avx512::vec_znx_dft::idft_compact_in_place(module, a, a_col, tmp);
-        let a_shape = a.shape();
-        if let Some((add, add_col)) = addend {
-            let mut big: poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, Rg> =
-                poulpy_hal::layouts::VecZnxBig::from_shape(&mut **a.data_mut(), a_shape);
-            let mut big_ref = &mut big;
-            poulpy_cpu_portable::kernels::ntt4x30::vec_znx_big::ntt4x30_vec_znx_big_add_small_assign_portable::<_, _, Self, Rg>(
-                &mut big_ref,
-                a_col,
-                &add,
-                add_col,
-            );
-        }
-        let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
-            poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
-        if let Some(witness) = witness {
-            return Self::vec_znx_big_normalize(
-                module,
-                res,
-                res_base2k,
-                res_k,
-                res_offset,
-                res_col,
-                &big_ref,
-                a_base2k,
-                a_col,
-                Some(witness),
-                scratch,
-            );
-        }
-        poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<Self, Rg>(
-            res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col,
+            |res, res_col, a, a_col, addend, witness, scratch| {
+                check_idft_normalize::<Self, Rg>(
+                    module,
+                    res,
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    a,
+                    a_col,
+                    a_base2k,
+                    addend,
+                    witness.as_ref(),
+                    <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+                    <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+                    scratch,
+                );
+                let n = a.n();
+                let arena = scratch.borrow();
+                let (tmp, _) = take_host_typed::<Self, u64>(arena, 4 * n);
+                crate::ntt4x30_avx512::vec_znx_dft::idft_compact_in_place(module, a, a_col, tmp);
+                let a_shape = a.shape();
+                if let Some((add, add_col)) = addend {
+                    let mut big: poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, Rg> =
+                        poulpy_hal::layouts::VecZnxBig::from_shape(&mut **a.data_mut(), a_shape);
+                    let mut big_ref = &mut big;
+                    poulpy_cpu_portable::kernels::ntt4x30::vec_znx_big::ntt4x30_vec_znx_big_add_small_assign_portable::<
+                        _,
+                        _,
+                        Self,
+                        Rg,
+                    >(&mut big_ref, a_col, &add, add_col);
+                }
+                let big_ref: poulpy_hal::layouts::VecZnxBigBackendRef<'_, Self, Rg> =
+                    poulpy_hal::layouts::VecZnxBig::from_shape(&**a.data(), a_shape);
+                if let Some(witness) = witness {
+                    return Self::vec_znx_big_normalize(
+                        module,
+                        1,
+                        res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        res_col,
+                        &big_ref,
+                        a_base2k,
+                        a_col,
+                        &mut [witness],
+                        scratch,
+                    );
+                }
+                poulpy_cpu_portable::kernels::vec_znx_big_normalize::vec_znx_big_normalize_portable::<Self, Rg>(
+                    res, res_base2k, res_k, res_offset, res_col, &big_ref, a_base2k, a_col,
+                );
+            },
         );
     }
     fn vec_znx_dft_apply(
         module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -636,7 +714,9 @@ where
         a: &VecZnxBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_apply(module, step, offset, res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_apply(module, step, offset, res, res_col, a, a_col)
+        });
     }
 
     fn vec_znx_idft_apply_tmp_bytes(module: &Module<Self>) -> usize {
@@ -645,19 +725,23 @@ where
 
     fn vec_znx_idft_apply(
         module: &Module<Self>,
+        cols: usize,
         res: &mut poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
         scratch: &mut ScratchArena<'_, Self>,
     ) {
-        let bytes = crate::ntt4x30_avx512::vec_znx_dft::vec_znx_idft_apply_tmp_bytes(res.n());
-        let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_idft_apply(module, res, res_col, a, a_col, tmp);
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            let bytes = crate::ntt4x30_avx512::vec_znx_dft::vec_znx_idft_apply_tmp_bytes(res.n());
+            let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_idft_apply(module, res, res_col, a, a_col, tmp);
+        });
     }
 
     fn vec_znx_dft_add(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -666,22 +750,32 @@ where
         b_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_add::<_, SerialTaskExecutor>(res, res_col, a, a_col, b, b_col)
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_add::<_, SerialTaskExecutor>(res, res_col, a, a_col, b, b_col)
+            },
+        );
     }
 
     fn vec_znx_dft_add_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_add_assign::<_, SerialTaskExecutor>(res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_add_assign::<_, SerialTaskExecutor>(res, res_col, a, a_col)
+        });
     }
 
     fn vec_znx_dft_sub(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -690,33 +784,46 @@ where
         b_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_sub::<_, SerialTaskExecutor>(res, res_col, a, a_col, b, b_col)
+        poulpy_hal::oep::for_each_column(
+            cols,
+            [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+            |[res_col, a_col, b_col]| {
+                crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_sub::<_, SerialTaskExecutor>(res, res_col, a, a_col, b, b_col)
+            },
+        );
     }
 
     fn vec_znx_dft_sub_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_sub_assign::<_, SerialTaskExecutor>(res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_sub_assign::<_, SerialTaskExecutor>(res, res_col, a, a_col)
+        });
     }
 
     fn vec_znx_dft_sub_negate_assign(
         module: &Module<Self>,
+        cols: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
         a: &VecZnxDftBackendRef<'_, Self, Rg>,
         a_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_sub_negate_assign::<_, SerialTaskExecutor>(res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_sub_negate_assign::<_, SerialTaskExecutor>(res, res_col, a, a_col)
+        });
     }
 
     fn vec_znx_dft_copy(
         module: &Module<Self>,
+        cols: usize,
         step: usize,
         offset: usize,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -725,12 +832,16 @@ where
         a_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_copy::<_, SerialTaskExecutor>(step, offset, res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_copy::<_, SerialTaskExecutor>(step, offset, res, res_col, a, a_col)
+        });
     }
 
-    fn vec_znx_dft_zero(module: &Module<Self>, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
+    fn vec_znx_dft_zero(module: &Module<Self>, cols: usize, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_zero(res, res_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_zero(res, res_col)
+        });
     }
 
     type AutomorphismPlan = poulpy_cpu_portable::kernels::ntt4x30::vec_znx_dft::NttAutomorphismPlan<Rg>;
@@ -742,6 +853,7 @@ where
 
     fn vec_znx_dft_automorphism_with_plan(
         module: &Module<Self>,
+        cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -749,7 +861,9 @@ where
         a_col: usize,
     ) {
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_automorphism(plan, res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_automorphism(plan, res, res_col, a, a_col)
+        });
     }
 
     fn vec_znx_dft_automorphism_add_with_plan_tmp_bytes(_module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -759,6 +873,7 @@ where
     #[allow(clippy::too_many_arguments)]
     fn vec_znx_dft_automorphism_add_with_plan(
         module: &Module<Self>,
+        cols: usize,
         plan: &Self::AutomorphismPlan,
         res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
         res_col: usize,
@@ -768,7 +883,11 @@ where
     ) {
         let _ = scratch;
         let _ = module;
-        crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_automorphism_add::<_, SerialTaskExecutor>(plan, res, res_col, a, a_col)
+        poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+            crate::ntt4x30_avx512::vec_znx_dft::vec_znx_dft_automorphism_add::<_, SerialTaskExecutor>(
+                plan, res, res_col, a, a_col,
+            )
+        });
     }
 }
 
@@ -959,22 +1078,28 @@ mod ifma_impl {
     {
         fn svp_ppol_prepare(
             module: &Module<Self>,
+            cols: usize,
             res: &mut SvpPPolBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &ScalarZnxBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::svp::svp_ppol_prepare(module, res, res_col, a, a_col);
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::svp::svp_ppol_prepare(module, res, res_col, a, a_col);
+            });
         }
 
         fn svp_ppol_copy(
             _module: &Module<Self>,
+            cols: usize,
             res: &mut SvpPPolBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &SvpPPolBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::svp::svp_ppol_copy(res, res_col, a, a_col);
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::svp::svp_ppol_copy(res, res_col, a, a_col);
+            });
         }
 
         fn svp_apply_dft_tmp_bytes(module: &Module<Self>, _b_size: usize) -> usize {
@@ -984,6 +1109,7 @@ mod ifma_impl {
         #[allow(clippy::too_many_arguments)]
         fn svp_apply_dft(
             module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &SvpPPolBackendRef<'_, Self, Rg>,
@@ -992,36 +1118,58 @@ mod ifma_impl {
             b_col: usize,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let bytes = crate::ntt3x42_ifma::svp::svp_apply_dft_tmp_bytes(res.n());
-            let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-            crate::ntt3x42_ifma::svp::svp_apply_dft::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                module, res, res_col, a, a_col, b, b_col, tmp,
+            poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+                |[res_col, a_col, b_col]| {
+                    let bytes = crate::ntt3x42_ifma::svp::svp_apply_dft_tmp_bytes(res.n());
+                    let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
+                    crate::ntt3x42_ifma::svp::svp_apply_dft::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                        module, res, res_col, a, a_col, b, b_col, tmp,
+                    );
+                },
             );
         }
 
         fn svp_apply_dft_to_dft(
             module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &SvpPPolBackendRef<'_, Self, Rg>,
             a_col: usize,
+            a_step: usize,
             b: &VecZnxDftBackendRef<'_, Self, Rg>,
             b_col: usize,
         ) {
-            crate::ntt3x42_ifma::svp::svp_apply_dft_to_dft::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                module, res, res_col, a, a_col, b, b_col,
+            poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, a_step, a.cols()), (b_col, 1, b.cols())],
+                |[res_col, a_col, b_col]| {
+                    crate::ntt3x42_ifma::svp::svp_apply_dft_to_dft::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                        module, res, res_col, a, a_col, b, b_col,
+                    );
+                },
             );
         }
 
         fn svp_apply_dft_to_dft_assign(
             module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &SvpPPolBackendRef<'_, Self, Rg>,
             a_col: usize,
+            a_step: usize,
         ) {
-            crate::ntt3x42_ifma::svp::svp_apply_dft_to_dft_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                module, res, res_col, a, a_col,
+            poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, a_step, a.cols())],
+                |[res_col, a_col]| {
+                    crate::ntt3x42_ifma::svp::svp_apply_dft_to_dft_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                        module, res, res_col, a, a_col,
+                    );
+                },
             );
         }
     }
@@ -1057,6 +1205,7 @@ mod ifma_impl {
         #[allow(clippy::too_many_arguments)]
         fn vec_znx_idft_normalize(
             module: &Module<Self>,
+            cols: usize,
             res: &mut poulpy_hal::layouts::VecZnxBackendMut<'_, Self, Rg>,
             res_base2k: usize,
             res_k: usize,
@@ -1065,12 +1214,13 @@ mod ifma_impl {
             a: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             a_col: usize,
             a_base2k: usize,
-            addend: Option<(&poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>, usize)>,
-            witness: Option<RoundingWitness<'_, Self, Rg>>,
+            addend: Option<(&poulpy_hal::layouts::VecZnxBackendRef<'_, Self, Rg>, std::ops::Range<usize>)>,
+            witnesses: &mut [RoundingWitness<'_, Self, Rg>],
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            check_idft_normalize::<Self, Rg>(
+            poulpy_hal::oep::vec_znx_idft_normalize_each(
                 module,
+                cols,
                 res,
                 res_base2k,
                 res_k,
@@ -1080,37 +1230,57 @@ mod ifma_impl {
                 a_col,
                 a_base2k,
                 addend,
-                witness.as_ref(),
-                <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
-                <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+                witnesses,
                 scratch,
-            );
-            let n = a.n();
-            if let Some(witness) = witness {
-                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
-                crate::ntt3x42_ifma::vec_znx_dft::idft_add_assign_ifma::<_, SerialTaskExecutor>(module, a, a_col, addend, tmp);
-                let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
-                return Self::vec_znx_big_normalize(
-                    module,
-                    res,
-                    res_base2k,
-                    res_k,
-                    res_offset,
-                    res_col,
-                    &big,
-                    a_base2k,
-                    a_col,
-                    Some(witness),
-                    scratch,
-                );
-            }
-            let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
-            crate::ntt3x42_ifma::vec_znx_dft::idft_normalize_ifma::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, tmp,
+                |res, res_col, a, a_col, addend, witness, scratch| {
+                    check_idft_normalize::<Self, Rg>(
+                        module,
+                        res,
+                        res_base2k,
+                        res_k,
+                        res_offset,
+                        res_col,
+                        a,
+                        a_col,
+                        a_base2k,
+                        addend,
+                        witness.as_ref(),
+                        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_tmp_bytes,
+                        <Self as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_carry_tmp_bytes,
+                        scratch,
+                    );
+                    let n = a.n();
+                    if let Some(witness) = witness {
+                        let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
+                        crate::ntt3x42_ifma::vec_znx_dft::idft_add_assign_ifma::<_, SerialTaskExecutor>(
+                            module, a, a_col, addend, tmp,
+                        );
+                        let big: VecZnxBigBackendRef<'_, Self, Rg> = VecZnxBig::from_shape(&**a.data(), a.shape());
+                        return Self::vec_znx_big_normalize(
+                            module,
+                            1,
+                            res,
+                            res_base2k,
+                            res_k,
+                            res_offset,
+                            res_col,
+                            &big,
+                            a_base2k,
+                            a_col,
+                            &mut [witness],
+                            scratch,
+                        );
+                    }
+                    let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), 3 * n);
+                    crate::ntt3x42_ifma::vec_znx_dft::idft_normalize_ifma::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                        module, res, res_base2k, res_k, res_offset, res_col, a, a_col, a_base2k, addend, tmp,
+                    );
+                },
             );
         }
         fn vec_znx_dft_apply(
             module: &Module<Self>,
+            cols: usize,
             step: usize,
             offset: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1118,7 +1288,9 @@ mod ifma_impl {
             a: &VecZnxBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_apply(module, step, offset, res, res_col, a, a_col);
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_apply(module, step, offset, res, res_col, a, a_col);
+            });
         }
 
         fn vec_znx_idft_apply_tmp_bytes(module: &Module<Self>) -> usize {
@@ -1127,19 +1299,23 @@ mod ifma_impl {
 
         fn vec_znx_idft_apply(
             module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
             a_col: usize,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let bytes = crate::ntt3x42_ifma::vec_znx_dft::vec_znx_idft_apply_tmp_bytes(res.n());
-            let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_idft_apply(module, res, res_col, a, a_col, tmp);
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                let bytes = crate::ntt3x42_ifma::vec_znx_dft::vec_znx_idft_apply_tmp_bytes(res.n());
+                let (tmp, _) = take_host_typed::<Self, u64>(scratch.borrow(), bytes / size_of::<u64>());
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_idft_apply(module, res, res_col, a, a_col, tmp);
+            });
         }
 
         fn vec_znx_dft_add(
             _module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -1147,25 +1323,35 @@ mod ifma_impl {
             b: &VecZnxDftBackendRef<'_, Self, Rg>,
             b_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_add::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                res, res_col, a, a_col, b, b_col,
+            poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+                |[res_col, a_col, b_col]| {
+                    crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_add::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                        res, res_col, a, a_col, b, b_col,
+                    );
+                },
             );
         }
 
         fn vec_znx_dft_add_assign(
             _module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_add_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                res, res_col, a, a_col,
-            );
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_add_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                    res, res_col, a, a_col,
+                );
+            });
         }
 
         fn vec_znx_dft_sub(
             _module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
@@ -1173,37 +1359,50 @@ mod ifma_impl {
             b: &VecZnxDftBackendRef<'_, Self, Rg>,
             b_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_sub::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                res, res_col, a, a_col, b, b_col,
+            poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols()), (b_col, 1, b.cols())],
+                |[res_col, a_col, b_col]| {
+                    crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_sub::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                        res, res_col, a, a_col, b, b_col,
+                    );
+                },
             );
         }
 
         fn vec_znx_dft_sub_assign(
             _module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_sub_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                res, res_col, a, a_col,
-            );
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_sub_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                    res, res_col, a, a_col,
+                );
+            });
         }
 
         fn vec_znx_dft_sub_negate_assign(
             _module: &Module<Self>,
+            cols: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_sub_negate_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                res, res_col, a, a_col,
-            );
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_sub_negate_assign::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                    res, res_col, a, a_col,
+                );
+            });
         }
 
         fn vec_znx_dft_copy(
             _module: &Module<Self>,
+            cols: usize,
             step: usize,
             offset: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
@@ -1211,13 +1410,17 @@ mod ifma_impl {
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_copy::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                step, offset, res, res_col, a, a_col,
-            );
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_copy::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                    step, offset, res, res_col, a, a_col,
+                );
+            });
         }
 
-        fn vec_znx_dft_zero(_module: &Module<Self>, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_zero::<_, poulpy_hal::execution::SerialTaskExecutor>(res, res_col);
+        fn vec_znx_dft_zero(_module: &Module<Self>, cols: usize, res: &mut VecZnxDftBackendMut<'_, Self, Rg>, res_col: usize) {
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols())], |[res_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_zero::<_, poulpy_hal::execution::SerialTaskExecutor>(res, res_col);
+            });
         }
 
         type AutomorphismPlan = poulpy_cpu_portable::kernels::ntt4x30::vec_znx_dft::NttAutomorphismPlan<Rg>;
@@ -1229,15 +1432,18 @@ mod ifma_impl {
 
         fn vec_znx_dft_automorphism_with_plan(
             _module: &Module<Self>,
+            cols: usize,
             plan: &Self::AutomorphismPlan,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
             a: &VecZnxDftBackendRef<'_, Self, Rg>,
             a_col: usize,
         ) {
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_automorphism::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                plan, res, res_col, a, a_col,
-            );
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_automorphism::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                    plan, res, res_col, a, a_col,
+                );
+            });
         }
 
         fn vec_znx_dft_automorphism_add_with_plan_tmp_bytes(_module: &Module<Self>, _res_size: usize, _a_size: usize) -> usize {
@@ -1247,6 +1453,7 @@ mod ifma_impl {
         #[allow(clippy::too_many_arguments)]
         fn vec_znx_dft_automorphism_add_with_plan(
             _module: &Module<Self>,
+            cols: usize,
             plan: &Self::AutomorphismPlan,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
@@ -1255,9 +1462,11 @@ mod ifma_impl {
             scratch: &mut ScratchArena<'_, Self>,
         ) {
             let _ = scratch;
-            crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_automorphism_add::<_, poulpy_hal::execution::SerialTaskExecutor>(
-                plan, res, res_col, a, a_col,
-            );
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                crate::ntt3x42_ifma::vec_znx_dft::vec_znx_dft_automorphism_add::<_, poulpy_hal::execution::SerialTaskExecutor>(
+                    plan, res, res_col, a, a_col,
+                );
+            });
         }
     }
 
@@ -1320,6 +1529,7 @@ mod ifma_impl {
         #[allow(clippy::too_many_arguments)]
         fn cnv_by_const_apply(
             _module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
             res_col: usize,
@@ -1329,13 +1539,15 @@ mod ifma_impl {
             b_col: usize,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let bytes = crate::ntt3x42_ifma::convolution::cnv_by_const_apply_tmp_bytes(res.size(), a.size(), b.size());
-            let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-            poulpy_cpu_portable::kernels::ntt4x30::convolution::ntt4x30_cnv_by_const_apply_portable::<
-                Self,
-                poulpy_hal::execution::SerialTaskExecutor,
-                Rg,
-            >(cnv_offset, res, res_col, a, a_col, b, b_col, tmp);
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                let bytes = crate::ntt3x42_ifma::convolution::cnv_by_const_apply_tmp_bytes(res.size(), a.size(), b.size());
+                let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
+                poulpy_cpu_portable::kernels::ntt4x30::convolution::ntt4x30_cnv_by_const_apply_portable::<
+                    Self,
+                    poulpy_hal::execution::SerialTaskExecutor,
+                    Rg,
+                >(cnv_offset, res, res_col, a, a_col, b, b_col, tmp);
+            });
         }
 
         fn cnv_by_const_apply_add_tmp_bytes(
@@ -1351,6 +1563,7 @@ mod ifma_impl {
         #[allow(clippy::too_many_arguments)]
         fn cnv_by_const_apply_add(
             _module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             res: &mut VecZnxBigBackendMut<'_, Self, Rg>,
             res_col: usize,
@@ -1360,18 +1573,21 @@ mod ifma_impl {
             b_col: usize,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let bytes = crate::ntt3x42_ifma::convolution::cnv_by_const_apply_tmp_bytes(res.size(), a.size(), b.size());
-            let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-            poulpy_cpu_portable::kernels::ntt4x30::convolution::ntt4x30_cnv_by_const_apply_add_portable::<
-                Self,
-                poulpy_hal::execution::SerialTaskExecutor,
-                Rg,
-            >(cnv_offset, res, res_col, a, a_col, b, b_col, tmp);
+            poulpy_hal::oep::for_each_column(cols, [(res_col, 1, res.cols()), (a_col, 1, a.cols())], |[res_col, a_col]| {
+                let bytes = crate::ntt3x42_ifma::convolution::cnv_by_const_apply_tmp_bytes(res.size(), a.size(), b.size());
+                let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
+                poulpy_cpu_portable::kernels::ntt4x30::convolution::ntt4x30_cnv_by_const_apply_add_portable::<
+                    Self,
+                    poulpy_hal::execution::SerialTaskExecutor,
+                    Rg,
+                >(cnv_offset, res, res_col, a, a_col, b, b_col, tmp);
+            });
         }
 
         #[allow(clippy::too_many_arguments)]
         fn cnv_apply_dft(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
@@ -1379,16 +1595,25 @@ mod ifma_impl {
             a_col: usize,
             b: &poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
             b_col: usize,
+            b_step: usize,
             b_galois: i64,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let bytes = crate::ntt3x42_ifma::convolution::cnv_apply_dft_ifma_tmp_bytes(res.size(), a.size(), b.size());
-            let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-            unsafe {
-                crate::ntt3x42_ifma::convolution::cnv_apply_dft_ifma::<_, SerialTaskExecutor>(
-                    module, res, cnv_offset, res_col, a, a_col, b, b_col, b_galois, tmp,
-                );
-            }
+            poulpy_hal::oep::for_each_cnv_column(
+                cols,
+                (res_col, res.cols()),
+                (a_col, a.cols()),
+                (b_col, b_step, b.cols()),
+                |[res_col, a_col, b_col]| {
+                    let bytes = crate::ntt3x42_ifma::convolution::cnv_apply_dft_ifma_tmp_bytes(res.size(), a.size(), b.size());
+                    let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
+                    unsafe {
+                        crate::ntt3x42_ifma::convolution::cnv_apply_dft_ifma::<_, SerialTaskExecutor>(
+                            module, res, cnv_offset, res_col, a, a_col, b, b_col, b_galois, tmp,
+                        );
+                    }
+                },
+            );
         }
 
         fn cnv_apply_dft_add_tmp_bytes(
@@ -1404,6 +1629,7 @@ mod ifma_impl {
         #[allow(clippy::too_many_arguments)]
         fn cnv_apply_dft_add(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
@@ -1411,16 +1637,25 @@ mod ifma_impl {
             a_col: usize,
             b: &poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, Rg>,
             b_col: usize,
+            b_step: usize,
             b_galois: i64,
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let bytes = crate::ntt3x42_ifma::convolution::cnv_apply_dft_ifma_tmp_bytes(res.size(), a.size(), b.size());
-            let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-            unsafe {
-                crate::ntt3x42_ifma::convolution::cnv_apply_dft_add_ifma::<_, SerialTaskExecutor>(
-                    module, res, cnv_offset, res_col, a, a_col, b, b_col, b_galois, tmp,
-                );
-            }
+            poulpy_hal::oep::for_each_cnv_column(
+                cols,
+                (res_col, res.cols()),
+                (a_col, a.cols()),
+                (b_col, b_step, b.cols()),
+                |[res_col, a_col, b_col]| {
+                    let bytes = crate::ntt3x42_ifma::convolution::cnv_apply_dft_ifma_tmp_bytes(res.size(), a.size(), b.size());
+                    let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
+                    unsafe {
+                        crate::ntt3x42_ifma::convolution::cnv_apply_dft_add_ifma::<_, SerialTaskExecutor>(
+                            module, res, cnv_offset, res_col, a, a_col, b, b_col, b_galois, tmp,
+                        );
+                    }
+                },
+            );
         }
 
         fn cnv_apply_dft_sum_tmp_bytes(
@@ -1435,21 +1670,24 @@ mod ifma_impl {
 
         fn cnv_apply_dft_sum(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             res: &mut VecZnxDftBackendMut<'_, Self, Rg>,
             res_col: usize,
-            terms: &[CnvDftAccTerm<'_, Self, Rg>],
+            terms: &mut [CnvDftAccTerm<'_, Self, Rg>],
             scratch: &mut ScratchArena<'_, Self>,
         ) {
-            let a_size = terms.iter().map(|term| term.a.size()).max().unwrap_or(0);
-            let b_size = terms.iter().map(|term| term.b.size()).max().unwrap_or(0);
-            let bytes = crate::ntt3x42_ifma::convolution::cnv_apply_dft_sum_ifma_tmp_bytes(res.size(), a_size, b_size);
-            let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
-            unsafe {
-                crate::ntt3x42_ifma::convolution::cnv_apply_dft_sum_ifma::<_, SerialTaskExecutor>(
-                    module, res, cnv_offset, res_col, terms, tmp,
-                );
-            }
+            poulpy_hal::oep::cnv_apply_dft_sum_each(cols, res, res_col, terms, scratch, |res, res_col, terms, scratch| {
+                let a_size = terms.iter().map(|term| term.a.size()).max().unwrap_or(0);
+                let b_size = terms.iter().map(|term| term.b.size()).max().unwrap_or(0);
+                let bytes = crate::ntt3x42_ifma::convolution::cnv_apply_dft_sum_ifma_tmp_bytes(res.size(), a_size, b_size);
+                let (tmp, _) = take_host_typed::<Self, u8>(scratch.borrow(), bytes);
+                unsafe {
+                    crate::ntt3x42_ifma::convolution::cnv_apply_dft_sum_ifma::<_, SerialTaskExecutor>(
+                        module, res, cnv_offset, res_col, terms, tmp,
+                    );
+                }
+            });
         }
 
         fn cnv_pairwise_apply_dft_tmp_bytes(

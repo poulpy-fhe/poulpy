@@ -26,9 +26,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut b = vec_znx_backend_mut::<B, Standard>(&mut b);
-        for i in 0..sweep.cols {
-            module.vec_znx_negate(&mut b, i, &a, i);
-        }
+        module.vec_znx_negate(sweep.cols, &mut b, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -49,9 +47,7 @@ pub fn runner_vec_znx_negate_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
 
     bencher.iter(|| {
         let mut a = vec_znx_backend_mut::<B, Standard>(&mut a);
-        for i in 0..sweep.cols {
-            module.vec_znx_negate_assign(&mut a, i);
-        }
+        module.vec_znx_negate_assign(sweep.cols, &mut a, 0);
         module.synchronize();
         black_box(());
     });

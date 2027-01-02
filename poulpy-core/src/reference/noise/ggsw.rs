@@ -142,16 +142,17 @@ where
             if res_col > 0 {
                 let scratch_mul = scratch_1.borrow();
                 let (mut pt_dft, scratch_2) = scratch_mul.take_vec_znx_dft_scratch(res.n().as_usize(), 1, res_backend.size());
-                self.vec_znx_dft_apply(1, 0, &mut pt_dft, 0, &pt.to_backend_ref().data, 0);
+                self.vec_znx_dft_apply(1, 1, 0, &mut pt_dft, 0, &pt.to_backend_ref().data, 0);
                 {
                     let mut pt_dft_backend = pt_dft.to_backend_mut();
-                    self.svp_apply_dft_to_dft_assign(&mut pt_dft_backend, 0, &sk_backend.data, res_col - 1);
+                    self.svp_apply_dft_to_dft_assign(1, &mut pt_dft_backend, 0, &sk_backend.data, res_col - 1, 0);
                 }
                 let (mut pt_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(res.n().as_usize(), 1, res_backend.size());
-                self.vec_znx_idft_apply(&mut pt_big, 0, &pt_dft.to_backend_ref(), 0, &mut scratch_3.borrow());
+                self.vec_znx_idft_apply(1, &mut pt_big, 0, &pt_dft.to_backend_ref(), 0, &mut scratch_3.borrow());
                 {
                     let mut pt_backend = pt.to_backend_mut();
                     self.vec_znx_big_normalize(
+                        1,
                         &mut pt_backend.data,
                         base2k,
                         res_k,
@@ -160,7 +161,7 @@ where
                         &pt_big.to_backend_ref(),
                         base2k,
                         0,
-                        None,
+                        &mut [],
                         &mut scratch_3,
                     );
                 }

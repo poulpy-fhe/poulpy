@@ -375,7 +375,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         dist: Distribution,
         seed: &PrivateSeed,
     ) {
-        dist.check_fill(res, res_col);
+        dist.check_fill(1, res, res_col);
         let n = res.n();
         res.at_mut(res_col, 0).copy_from_slice(&secret_model::<P>(dist, seed, n));
     }
@@ -389,7 +389,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        noise.check_add(module.n(), base2k, k, res, res_col);
+        noise.check_add(module.n(), 1, base2k, k, res, res_col);
         add_noise::<P, _>(base2k, k, res, res_col, noise, seed);
     }
 
@@ -402,7 +402,7 @@ unsafe impl<F: DFTFamily, P: PRNG, Rg: OracleRing> HalSamplingImpl<P, Rg> for Or
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        noise.check_add(module.n(), base2k, k, res, res_col);
+        noise.check_add(module.n(), 1, base2k, k, res, res_col);
         add_noise::<P, _>(base2k, k, res, res_col, noise, seed);
     }
 }

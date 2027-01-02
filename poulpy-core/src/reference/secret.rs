@@ -90,7 +90,7 @@ where
                 res.rank() == other.rank(),
                 "glwe_secret_prepare: prepared secret rank differs from the source secret rank"
             );
-            self.svp_ppol_prepare_columns(res.rank().into(), &mut res.data, 0, &other.data, 0);
+            self.svp_ppol_prepare(res.rank().into(), &mut res.data, 0, &other.data, 0);
         }
 
         *res.dist_mut() = *other.dist();
@@ -113,7 +113,7 @@ where
                 res.data.cols() == cols,
                 "glwe_secret_tensor_prepare: prepared tensor column count differs from the source tensor"
             );
-            self.svp_ppol_prepare_columns(cols, &mut res.data, 0, &other.data, 0);
+            self.svp_ppol_prepare(cols, &mut res.data, 0, &other.data, 0);
         }
 
         *res.dist_mut() = *other.dist();
@@ -164,14 +164,14 @@ where
             let (mut a_ij_big, mut scratch_4) = scratch_3.take_vec_znx_big_scratch(n, pairs, 1);
             {
                 let mut a_prepared_data = a_prepared.data.reborrow_backend_mut();
-                self.svp_ppol_prepare_columns(rank, &mut a_prepared_data, 0, a.data(), 0);
+                self.svp_ppol_prepare(rank, &mut a_prepared_data, 0, a.data(), 0);
             }
             a_prepared.dist = *a.dist();
 
             let base2k: usize = 17;
 
             let a_backend_vec = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(a.data());
-            self.vec_znx_dft_apply_columns(rank, 1, 0, &mut a_dft, 0, &a_backend_vec, 0);
+            self.vec_znx_dft_apply(rank, 1, 0, &mut a_dft, 0, &a_backend_vec, 0);
 
             let a_prepared_backend_ref = a_prepared.data.reborrow_backend_ref();
             // Tag of the base secret `a`, carried over as-is: the products below
@@ -183,7 +183,7 @@ where
             // For example: (s0, s1) (x) (s0, s1) = (s0^2, s0s1, s1^2)
             let a_dft_ref = a_dft.to_backend_ref();
             self.svp_apply_dft_to_dft_pairs(rank, &mut a_ij_dft, 0, &a_prepared_backend_ref, 0, &a_dft_ref, 0);
-            self.vec_znx_idft_apply_columns(
+            self.vec_znx_idft_apply(
                 pairs,
                 &mut a_ij_big,
                 0,
@@ -192,7 +192,7 @@ where
                 &mut scratch_4.borrow(),
             );
             let res_k = res_backend.size() * base2k;
-            self.vec_znx_big_normalize_columns(
+            self.vec_znx_big_normalize(
                 pairs,
                 &mut res_backend,
                 base2k,
@@ -220,7 +220,7 @@ where
         let mut res = self.glwe_secret_alloc(Rank(1));
         {
             let mut res_ref = GLWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut res);
-            self.scalar_znx_automorphism(-1, res_ref.data_mut(), 0, src.data(), 0);
+            self.scalar_znx_automorphism(1, -1, res_ref.data_mut(), 0, src.data(), 0);
         }
         res.dist = src.dist;
         res
@@ -265,7 +265,7 @@ where
             let (mut tmp, _) = scratch.borrow().take_glwe_secret_scratch(src.n(), src.rank());
             {
                 let mut tmp_ref = GLWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut tmp);
-                self.scalar_znx_automorphism_columns(rank, -1, tmp_ref.data_mut(), 0, src.data(), 0);
+                self.scalar_znx_automorphism(rank, -1, tmp_ref.data_mut(), 0, src.data(), 0);
             }
 
             let tmp_ref = GLWESecretToBackendMut::<BE, Rg>::to_backend_mut(&mut tmp);
@@ -274,6 +274,7 @@ where
             let flat: VecZnxBackendRef<'_, BE, Rg> = VecZnx::from_data(BE::view_ref_mut(&tmp_ref.data().data), rank * n, 1, 1);
             let mut res_vz = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(res_ref.data_mut());
             self.vec_znx_copy(
+                1,
                 &mut res_vz,
                 0,
                 &vec_znx_backend_ref_from_ref::<BE, Rg>(&flat).window_coeffs(0, target),

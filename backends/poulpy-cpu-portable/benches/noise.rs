@@ -27,12 +27,13 @@ fn noise(c: &mut Criterion) {
         group.bench_function(name, |b| {
             b.iter(|| {
                 module.vec_znx_add_noise(
+                    1,
                     30,
                     300,
                     &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                     0,
                     noise,
-                    &source.new_private_seed(),
+                    &mut source,
                 );
                 black_box(&destination);
             })
@@ -41,12 +42,13 @@ fn noise(c: &mut Criterion) {
     group.bench_function("encryption_carried_k273", |b| {
         b.iter(|| {
             module.vec_znx_add_noise(
+                1,
                 30,
                 273,
                 &mut VecZnxToBackendMut::<FFT64Portable>::to_backend_mut(&mut destination),
                 0,
                 Noise::ENCRYPTION,
-                &source.new_private_seed(),
+                &mut source,
             );
             black_box(&destination);
         })

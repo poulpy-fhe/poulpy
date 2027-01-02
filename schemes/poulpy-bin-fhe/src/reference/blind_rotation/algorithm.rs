@@ -234,7 +234,7 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
     let (mut vmp_xai, mut scratch_5) = scratch_4.take_vec_znx_dft_scratch(module.n(), cols, brk.size());
 
     for acc_i in &mut acc {
-        module.vec_znx_zero_columns(cols, acc_i, 0);
+        module.vec_znx_zero(cols, acc_i, 0);
     }
 
     let x_pow_a: &Vec<SvpPPolOwned<BE>>;
@@ -262,14 +262,14 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
             <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendRef<BE>>::to_backend_ref(
                 lut.data[j].data(),
             );
-        module.vec_znx_rotate(b_hi as i64 + 1, &mut acc[i], 0, &lut_ref, 0);
+        module.vec_znx_rotate(1, b_hi as i64 + 1, &mut acc[i], 0, &lut_ref, 0);
     }
     for (i, j) in (b_lo..extension_factor).zip(0..extension_factor - b_lo) {
         let lut_ref: poulpy_hal::layouts::VecZnxBackendRef<'_, BE> =
             <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendRef<BE>>::to_backend_ref(
                 lut.data[j].data(),
             );
-        module.vec_znx_rotate(b_hi as i64, &mut acc[i], 0, &lut_ref, 0);
+        module.vec_znx_rotate(1, b_hi as i64, &mut acc[i], 0, &lut_ref, 0);
     }
 
     let block_size: usize = brk.block_size();
@@ -277,8 +277,8 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
     for (ai, ski) in izip!(a.chunks_exact(block_size), brk.data.chunks_exact(block_size)) {
         for i in 0..extension_factor {
             let acc_ref = vec_znx_backend_ref_from_mut::<BE, Standard>(&acc[i]);
-            module.vec_znx_dft_apply_columns(cols, 1, 0, &mut acc_dft[i], 0, &acc_ref, 0);
-            module.vec_znx_dft_zero_columns(cols, &mut acc_add_dft[i], 0);
+            module.vec_znx_dft_apply(cols, 1, 0, &mut acc_dft[i], 0, &acc_ref, 0);
+            module.vec_znx_dft_zero(cols, &mut acc_add_dft[i], 0);
         }
 
         // TODO: first & last iterations can be optimized
@@ -311,10 +311,10 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
                 let power = x_pow_a[exponent].to_backend_ref();
                 let src = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[j]);
                 let old = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_res[i]);
-                module.svp_apply_dft_to_dft_columns(cols, &mut vmp_xai, 0, &power, 0, 0, &src, 0);
+                module.svp_apply_dft_to_dft(cols, &mut vmp_xai, 0, &power, 0, 0, &src, 0);
                 let shifted = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_xai);
-                module.vec_znx_dft_add_columns_assign(cols, dst, 0, &shifted, 0);
-                module.vec_znx_dft_sub_columns_assign(cols, dst, 0, &old, 0);
+                module.vec_znx_dft_add_assign(cols, dst, 0, &shifted, 0);
+                module.vec_znx_dft_sub_assign(cols, dst, 0, &old, 0);
             }
         }
 
@@ -323,12 +323,12 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
 
             for j in 0..extension_factor {
                 let acc_add_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&acc_add_dft[j]);
-                module.vec_znx_idft_apply_columns(cols, &mut acc_add_big, 0, &acc_add_dft_ref, 0, &mut scratch7.borrow());
+                module.vec_znx_idft_apply(cols, &mut acc_add_big, 0, &acc_add_dft_ref, 0, &mut scratch7.borrow());
                 {
                     let acc_ref = vec_znx_backend_ref_from_mut::<BE, Standard>(&acc[j]);
-                    module.vec_znx_big_add_small_columns_assign(cols, &mut acc_add_big, 0, &acc_ref, 0);
+                    module.vec_znx_big_add_small_assign(cols, &mut acc_add_big, 0, &acc_ref, 0);
                 }
-                module.vec_znx_big_normalize_columns(
+                module.vec_znx_big_normalize(
                     cols,
                     &mut acc[j],
                     base2k,
@@ -348,7 +348,7 @@ fn execute_block_binary_extended<R, L, M, BE: Backend<ZnxWord = i64>>(
     res.set_canonical(true);
     let mut res_mut = res.to_backend_mut();
     let acc_ref = vec_znx_backend_ref_from_mut::<BE, Standard>(&acc[0]);
-    module.vec_znx_copy_columns(cols, res_mut.data_mut(), 0, &acc_ref, 0);
+    module.vec_znx_copy(cols, res_mut.data_mut(), 0, &acc_ref, 0);
 }
 
 fn execute_block_binary<R, L, M, BE: Backend<ZnxWord = i64>>(
@@ -403,7 +403,7 @@ fn execute_block_binary<R, L, M, BE: Backend<ZnxWord = i64>>(
         <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendRef<BE>>::to_backend_ref(lut.data[0].data());
     {
         let mut out_backend = out_tmp.to_backend_mut();
-        module.vec_znx_rotate(b, out_backend.data_mut(), 0, &lut_ref, 0);
+        module.vec_znx_rotate(1, b, out_backend.data_mut(), 0, &lut_ref, 0);
     }
 
     let block_size: usize = brk.block_size();
@@ -424,8 +424,8 @@ fn execute_block_binary<R, L, M, BE: Backend<ZnxWord = i64>>(
     let (mut vmp_res, mut scratch_3) = scratch_2.take_vec_znx_dft_slice_scratch(module.n(), slots, cols, brk.size());
 
     for (ai, ski) in izip!(a.chunks_exact(block_size), brk.data.chunks_exact(block_size)) {
-        module.vec_znx_dft_apply_columns(cols, 1, 0, &mut acc_dft, 0, out_tmp.to_backend_ref().data(), 0);
-        module.vec_znx_dft_zero_columns(cols, &mut acc_add_dft, 0);
+        module.vec_znx_dft_apply(cols, 1, 0, &mut acc_dft, 0, out_tmp.to_backend_ref().data(), 0);
+        module.vec_znx_dft_zero(cols, &mut acc_add_dft, 0);
 
         let acc_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&acc_dft);
         let product = worker_task::<BE, VecZnxDftViewMut<'_, BE>, _>(|index, vmp_res, scratch| {
@@ -437,10 +437,10 @@ fn execute_block_binary<R, L, M, BE: Backend<ZnxWord = i64>>(
             let (mut vmp_xai, _) = scratch.borrow().take_vec_znx_dft_scratch(module.n(), cols, brk.size());
             {
                 let vmp_res_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(vmp_res);
-                module.svp_apply_dft_to_dft_columns(cols, &mut vmp_xai, 0, &x_pow_a_ref, 0, 0, &vmp_res_ref, 0);
+                module.svp_apply_dft_to_dft(cols, &mut vmp_xai, 0, &x_pow_a_ref, 0, 0, &vmp_res_ref, 0);
             }
             let vmp_xai_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&vmp_xai);
-            module.vec_znx_dft_sub_negate_columns_assign(cols, vmp_res, 0, &vmp_xai_ref, 0);
+            module.vec_znx_dft_sub_negate_assign(cols, vmp_res, 0, &vmp_xai_ref, 0);
         });
         for first in (0..block_size).step_by(slots) {
             if workers == 1 {
@@ -460,15 +460,15 @@ fn execute_block_binary<R, L, M, BE: Backend<ZnxWord = i64>>(
 
             for contribution in &vmp_res {
                 let contribution_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(contribution);
-                module.vec_znx_dft_add_columns_assign(cols, &mut acc_add_dft, 0, &contribution_ref, 0);
+                module.vec_znx_dft_add_assign(cols, &mut acc_add_dft, 0, &contribution_ref, 0);
             }
         }
 
         let (mut acc_add_big, mut scratch_4) = scratch_3.borrow().take_vec_znx_big_scratch(module.n(), cols, brk.size());
         let acc_add_dft_ref = vec_znx_dft_backend_ref_from_mut::<BE, Standard>(&acc_add_dft);
-        module.vec_znx_idft_apply_columns(cols, &mut acc_add_big, 0, &acc_add_dft_ref, 0, &mut scratch_4.borrow());
-        module.vec_znx_big_add_small_columns_assign(cols, &mut acc_add_big, 0, out_tmp.to_backend_ref().data(), 0);
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_idft_apply(cols, &mut acc_add_big, 0, &acc_add_dft_ref, 0, &mut scratch_4.borrow());
+        module.vec_znx_big_add_small_assign(cols, &mut acc_add_big, 0, out_tmp.to_backend_ref().data(), 0);
+        module.vec_znx_big_normalize(
             cols,
             out_tmp.to_backend_mut().data_mut(),
             base2k,
@@ -557,7 +557,7 @@ fn execute_standard<R, L, M, BE: Backend<ZnxWord = i64>>(
         <poulpy_hal::layouts::VecZnx<BE::OwnedBuf, BE::ZnxWord> as VecZnxToBackendRef<BE>>::to_backend_ref(lut.data[0].data());
     {
         let mut out_backend = out_tmp.to_backend_mut();
-        module.vec_znx_rotate(b, out_backend.data_mut(), 0, &lut_ref, 0);
+        module.vec_znx_rotate(1, b, out_backend.data_mut(), 0, &lut_ref, 0);
     }
 
     // ACC + [sum DFT(X^ai -1) * (DFT(ACC) x BRKi)]

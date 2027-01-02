@@ -1183,7 +1183,7 @@ impl KeyRecipe {
                 {
                     let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_raise.data());
                     let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_rotated.data_mut());
-                    module.vec_znx_automorphism_columns(rank.as_usize(), galois_at(galois, order), &mut res, 0, &sk, 0);
+                    module.vec_znx_automorphism(rank.as_usize(), galois_at(galois, order), &mut res, 0, &sk, 0);
                 }
                 let key = first_factor_keys
                     .get_mut(&galois)
@@ -1209,7 +1209,7 @@ impl KeyRecipe {
                         let sk_subring = GLWESecretToBackendRef::<BE>::to_backend_ref(&sk_subring);
                         let sk = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Standard>(sk_subring.data());
                         let mut res = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Standard>(sk_sparse.data_mut());
-                        module.vec_znx_switch_ring_columns(rank.as_usize(), &mut res, 0, &sk, 0);
+                        module.vec_znx_switch_ring(rank.as_usize(), &mut res, 0, &sk, 0);
                     }
                 }
                 *sk_sparse.dist_mut() = Distribution::ENCAPSULATED("sparse-encapsulation");

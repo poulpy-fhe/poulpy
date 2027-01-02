@@ -47,7 +47,7 @@ where
     {
         let mut res = res.to_backend_mut();
         let (base2k, k) = (res.base2k().as_usize(), res.k().as_usize());
-        self.vec_znx_fill_uniform_source_columns(res.data.cols() - 1, base2k, k, &mut res.data, 1, source_xa);
+        self.vec_znx_fill_uniform_source(res.data.cols() - 1, base2k, k, &mut res.data, 1, source_xa);
     }
 
     fn glwe_fill_from_source_reference<R>(&self, res: &mut R, source: &mut Source)
@@ -57,7 +57,7 @@ where
         res.set_canonical(true);
         let mut res = res.to_backend_mut();
         let (base2k, k) = (res.base2k().as_usize(), res.k().as_usize());
-        self.vec_znx_fill_uniform_source_columns(res.data.cols(), base2k, k, &mut res.data, 0, source);
+        self.vec_znx_fill_uniform_source(res.data.cols(), base2k, k, &mut res.data, 0, source);
     }
 }
 
@@ -490,8 +490,8 @@ where
             let scratch = scratch.borrow();
             let (mut u, scratch_1) = scratch.take_scalar_znx_scratch(n, rank);
             let (mut u_dft, scratch_1) = scratch_1.take_vec_znx_dft_scratch(n, rank, 1);
-            self.scalar_znx_fill_distribution_columns(rank, &mut u.to_backend_mut(), 0, dist, source_xu);
-            self.vec_znx_dft_apply_columns(
+            self.scalar_znx_fill_distribution(rank, &mut u.to_backend_mut(), 0, dist, source_xu);
+            self.vec_znx_dft_apply(
                 rank,
                 1,
                 0,
@@ -512,11 +512,11 @@ where
 
             {
                 let (mut c_big, mut scratch_2) = scratch_1.borrow().take_vec_znx_big_scratch(n, rank + 1, big_size);
-                self.vec_znx_idft_apply_columns(rank + 1, &mut c_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch_2.borrow());
+                self.vec_znx_idft_apply(rank + 1, &mut c_big, 0, &res_dft.to_backend_ref(), 0, &mut scratch_2.borrow());
                 // The product keeps only leading whole limbs of the key. Add
                 // fresh error at the selected grid, then normalize once.
                 let first = usize::from(!body_noise);
-                self.vec_znx_big_add_noise_columns(
+                self.vec_znx_big_add_noise(
                     rank + 1 - first,
                     base2k,
                     k_sample.as_usize(),
@@ -526,9 +526,9 @@ where
                     source_xe,
                 );
                 if let Some((pt, col)) = &pt {
-                    self.vec_znx_big_add_small_assign(&mut c_big, *col, &pt.data, 0);
+                    self.vec_znx_big_add_small_assign(1, &mut c_big, *col, &pt.data, 0);
                 }
-                self.vec_znx_big_normalize_columns(
+                self.vec_znx_big_normalize(
                     rank + 1,
                     &mut res.data,
                     base2k,
@@ -609,16 +609,16 @@ where
         // itself can hold the only use of the row plaintext's transform.
         let body_pt = match pt {
             GLWEEncryptSkPlaintext::Mask(pt) => {
-                self.vec_znx_dft_apply(1, 0, &mut sum, 0, &pt.data, 0);
-                self.svp_apply_dft_to_dft_assign(&mut sum, 0, &sk.data, 0);
+                self.vec_znx_dft_apply(1, 1, 0, &mut sum, 0, &pt.data, 0);
+                self.svp_apply_dft_to_dft_assign(1, &mut sum, 0, &sk.data, 0, 0);
                 None
             }
             GLWEEncryptSkPlaintext::MaskDft(pt, i) => {
-                self.svp_apply_dft_to_dft(&mut sum, 0, &sk.data, i, &pt, 0);
+                self.svp_apply_dft_to_dft(1, &mut sum, 0, &sk.data, i, 0, &pt, 0);
                 None
             }
             GLWEEncryptSkPlaintext::Body(pt) => {
-                self.vec_znx_dft_zero(&mut sum, 0);
+                self.vec_znx_dft_zero(1, &mut sum, 0);
                 pt
             }
         };
@@ -626,8 +626,8 @@ where
             let masks = vec_znx_backend_ref_from_mut::<BE, Rg>(res);
             let rank = res.cols() - 1;
             let (mut products, _) = work.borrow().take_vec_znx_dft_scratch(n, rank, size);
-            self.vec_znx_dft_apply_columns(rank, 1, 0, &mut products, 0, &masks, 1);
-            self.svp_apply_dft_to_dft_columns_assign(rank, &mut products, 0, &sk.data, 0, 1);
+            self.vec_znx_dft_apply(rank, 1, 0, &mut products, 0, &masks, 1);
+            self.svp_apply_dft_to_dft_assign(rank, &mut products, 0, &sk.data, 0, 1);
             self.vec_znx_dft_sum_columns_sub_assign(rank, &mut sum, 0, &products.to_backend_ref(), 0);
         }
 
@@ -635,13 +635,13 @@ where
         // at the result precision, so retain it through the only rounding.
         let body_size = body_pt.as_ref().map_or(size, |pt| size.max(pt.size()));
         let (mut body, mut tmp) = work.take_vec_znx_big_scratch(n, 1, body_size);
-        self.vec_znx_idft_apply(&mut body, 0, &sum.to_backend_ref(), 0, &mut tmp);
-        self.vec_znx_big_add_noise(base2k, k, &mut body, 0, Noise::ENCRYPTION, &source_xe.new_private_seed());
+        self.vec_znx_idft_apply(1, &mut body, 0, &sum.to_backend_ref(), 0, &mut tmp);
+        self.vec_znx_big_add_noise(1, base2k, k, &mut body, 0, Noise::ENCRYPTION, source_xe);
         if let Some(pt) = body_pt
             && let Some(live) = precision_limbs::<BE, Rg>(&pt.data, pt.base2k(), pt.k())
         {
-            self.vec_znx_big_add_small_assign(&mut body, 0, &live, 0);
+            self.vec_znx_big_add_small_assign(1, &mut body, 0, &live, 0);
         }
-        self.vec_znx_big_normalize(res, base2k, k, 0, 0, &body.to_backend_ref(), base2k, 0, None, &mut tmp);
+        self.vec_znx_big_normalize(1, res, base2k, k, 0, 0, &body.to_backend_ref(), base2k, 0, &mut [], &mut tmp);
     }
 }

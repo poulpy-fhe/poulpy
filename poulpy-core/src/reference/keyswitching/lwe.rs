@@ -79,18 +79,20 @@ pub fn lwe_keyswitch_reference<BE, M, R, A>(
         k: a.k(),
         rank: Rank(1),
     });
-    module.vec_znx_zero(&mut glwe_in.data, 0);
-    module.vec_znx_zero(&mut glwe_in.data, 1);
+    module.vec_znx_zero(1, &mut glwe_in.data, 0);
+    module.vec_znx_zero(1, &mut glwe_in.data, 1);
 
     let n_lwe: usize = a.n().into();
 
     module.vec_znx_copy(
+        1,
         &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut glwe_in.data).window_coeffs(0, 1),
         0,
         &a_backend.body,
         0,
     );
     module.vec_znx_copy(
+        1,
         &mut vec_znx_backend_mut_from_mut::<BE, Standard>(&mut glwe_in.data).window_coeffs(0, n_lwe),
         1,
         &a_backend.mask,
@@ -116,12 +118,14 @@ pub fn lwe_keyswitch_reference<BE, M, R, A>(
     let n: usize = res_backend.n().into();
 
     module.vec_znx_copy(
+        1,
         &mut res_backend.body,
         0,
         &vec_znx_backend_ref_from_ref::<BE, Standard>(&glwe_out_ref.data).window_coeffs(0, 1),
         0,
     );
     module.vec_znx_copy(
+        1,
         &mut res_backend.mask,
         0,
         &vec_znx_backend_ref_from_ref::<BE, Standard>(&glwe_out_ref.data).window_coeffs(0, n),

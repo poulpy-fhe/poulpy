@@ -172,19 +172,19 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
     let n: usize = data.n();
     let (mut c0_big, mut scratch_1) = scratch.borrow().take_vec_znx_big_scratch(n, 1, size);
     if let Some(body) = body {
-        module.vec_znx_big_from_small(&mut c0_big, 0, data, body);
+        module.vec_znx_big_from_small(1, &mut c0_big, 0, data, body);
     }
 
     {
         let (mut products, mut scratch_2) = scratch_1.borrow().take_vec_znx_dft_scratch(n, rank, size);
-        module.vec_znx_dft_apply_columns(rank, 1, 0, &mut products, 0, data, mask);
-        module.svp_apply_dft_to_dft_columns_assign(rank, &mut products, 0, &sk.data, 0, 1);
+        module.vec_znx_dft_apply(rank, 1, 0, &mut products, 0, data, mask);
+        module.svp_apply_dft_to_dft_assign(rank, &mut products, 0, &sk.data, 0, 1);
         let products = products.to_backend_ref();
         // Without a body, the first product starts the sum.
         let first = usize::from(body.is_none()).min(rank);
-        module.vec_znx_idft_apply_columns(first, &mut c0_big, 0, &products, 0, &mut scratch_2.borrow());
+        module.vec_znx_idft_apply(first, &mut c0_big, 0, &products, 0, &mut scratch_2.borrow());
         let (mut products_big, mut scratch_3) = scratch_2.take_vec_znx_big_scratch(n, rank - first, size);
-        module.vec_znx_idft_apply_columns(rank - first, &mut products_big, 0, &products, first, &mut scratch_3);
+        module.vec_znx_idft_apply(rank - first, &mut products_big, 0, &products, first, &mut scratch_3);
         module.vec_znx_big_sum_columns_add_assign(rank - first, &mut c0_big, 0, &products_big.to_backend_ref(), 0);
     }
 
@@ -193,6 +193,7 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
     let pt_k = pt.k().as_usize();
     let _ = scratch_1.apply_mut(|scratch| {
         module.vec_znx_big_normalize(
+            1,
             &mut pt.data,
             pt_base2k.into(),
             pt_k,
@@ -201,7 +202,7 @@ fn phase_backend_inner<'arena, 'scratch, M, BE: Backend, Rg: Ring>(
             &c0_big_ref,
             base2k.into(),
             0,
-            None,
+            &mut [],
             scratch,
         )
     });

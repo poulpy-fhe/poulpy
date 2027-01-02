@@ -65,6 +65,7 @@ backend_test_suite! {
     },
     ring_free_tests = {
         test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
     }
 }
 
@@ -181,6 +182,7 @@ backend_test_suite! {
     },
     ring_free_tests = {
         test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
     }
 }
 

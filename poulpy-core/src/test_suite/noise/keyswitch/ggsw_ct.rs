@@ -154,10 +154,11 @@ where
             );
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             module.ggsw_encrypt_sk(
@@ -338,10 +339,11 @@ where
             );
 
             module.scalar_znx_fill_distribution(
+                1,
                 &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
                 0,
                 Distribution::TernaryFixed(n),
-                &source_xs.new_private_seed(),
+                &mut source_xs,
             );
 
             module.ggsw_encrypt_sk(
@@ -504,10 +506,11 @@ where
         );
         let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Standard> = module.scalar_znx_alloc(n, 1);
         module.scalar_znx_fill_distribution(
+            1,
             &mut scalar_znx_backend_mut::<BE, Standard>(&mut pt_scalar),
             0,
             Distribution::TernaryFixed(n),
-            &source_xs.new_private_seed(),
+            &mut source_xs,
         );
         let mut ggsw_in: GGSW<BE::OwnedBuf, BE::ZnxWord, Standard> = module.ggsw_alloc_from_infos(&ggsw_layout);
         module.ggsw_encrypt_sk(

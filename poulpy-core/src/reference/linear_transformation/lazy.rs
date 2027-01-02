@@ -49,7 +49,7 @@ pub(super) fn glwe_dft_add_dft_assign<BE, M, Rg: Ring>(
 {
     let cols = res.cols();
     assert_eq!(a.cols(), cols);
-    module.vec_znx_dft_add_columns_assign(cols, res, 0, a, 0);
+    module.vec_znx_dft_add_assign(cols, res, 0, a, 0);
 }
 
 /// Copies every column of `a` (DFT) into `res` (DFT), zeroing limbs outside
@@ -64,5 +64,5 @@ pub(super) fn glwe_dft_copy_dft<BE, M, Rg: Ring>(
 {
     let cols = res.cols();
     assert_eq!(a.cols(), cols);
-    module.vec_znx_dft_copy_columns(cols, 1, 0, res, 0, a, 0);
+    module.vec_znx_dft_copy(cols, 1, 0, res, 0, a, 0);
 }

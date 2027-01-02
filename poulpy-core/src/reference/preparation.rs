@@ -110,7 +110,7 @@ where
             };
             let mut res = res.to_backend_mut();
 
-            self.vec_znx_dft_apply_columns((res.rank() + 1).into(), 1, 0, &mut res.data, 0, &other.data, 0);
+            self.vec_znx_dft_apply((res.rank() + 1).into(), 1, 0, &mut res.data, 0, &other.data, 0);
         }
         res.set_noise(noise);
     }
@@ -297,7 +297,7 @@ where
                         for j in 0..rank {
                             let src = mat_znx_at_backend_ref_from_ref::<BE, Rg>(&tsk.data, row, pair_index(rank, i, j));
                             let mut dst = mat_znx_at_backend_mut_from_mut::<BE, Rg>(&mut key, row, j);
-                            self.vec_znx_copy_columns(rank + 1, &mut dst, 0, &src, 0);
+                            self.vec_znx_copy(rank + 1, &mut dst, 0, &src, 0);
                         }
                     }
                     self.vmp_pmat_prepare(

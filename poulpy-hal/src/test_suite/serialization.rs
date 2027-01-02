@@ -63,6 +63,7 @@ pub fn test_serialization<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>) {
     for s in &mut scalar {
         for col in 0..3 {
             module.vec_znx_fill_uniform_source(
+                1,
                 base2k,
                 base2k,
                 &mut ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(s),
@@ -82,7 +83,7 @@ pub fn test_serialization<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>) {
     let mut vec = [(); 2].map(|_| module.vec_znx_alloc(n, 3, 4));
     for v in &mut vec {
         for col in 0..3 {
-            module.vec_znx_fill_uniform_source(base2k, 4 * base2k, &mut vec_znx_backend_mut::<BE, Rg>(v), col, &mut source);
+            module.vec_znx_fill_uniform_source(1, base2k, 4 * base2k, &mut vec_znx_backend_mut::<BE, Rg>(v), col, &mut source);
         }
     }
     let vec = vec.each_ref().map(download_vec_znx::<BE, Rg>);
@@ -99,6 +100,7 @@ pub fn test_serialization<BE: TestBackend<Rg>, Rg: Ring>(module: &Module<BE>) {
             for col_in in 0..2 {
                 for col in 0..2 {
                     module.vec_znx_fill_uniform_source(
+                        1,
                         base2k,
                         4 * base2k,
                         &mut MatZnxAtBackendMut::<BE, Rg>::at_backend_mut(m, row, col_in),

@@ -35,9 +35,7 @@ where
         let a = vec_znx_dft_backend_ref::<B>(&a);
         let rhs = vec_znx_dft_backend_ref::<B>(&rhs);
         let mut c = vec_znx_dft_backend_mut::<B>(&mut c);
-        for i in 0..sweep.cols {
-            module.vec_znx_dft_add(&mut c, i, &a, i, &rhs, i);
-        }
+        module.vec_znx_dft_add(sweep.cols, &mut c, 0, &a, 0, &rhs, 0);
         module.synchronize();
         black_box(());
     });
@@ -59,9 +57,7 @@ pub fn runner_vec_znx_dft_add_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
     bencher.iter(|| {
         let a = vec_znx_dft_backend_ref::<B>(&a);
         let mut c = vec_znx_dft_backend_mut::<B>(&mut c);
-        for i in 0..sweep.cols {
-            module.vec_znx_dft_add_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_dft_add_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -82,9 +78,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_dft_backend_mut(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_dft_apply(1, 0, &mut res, i, &a, i);
-        }
+        module.vec_znx_dft_apply(sweep.cols, 1, 0, &mut res, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -112,9 +106,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_dft_backend_ref::<B>(&a);
         let mut res = vec_znx_big_backend_mut(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_idft_apply(&mut res, i, &a, i, &mut scratch.borrow());
-        }
+        module.vec_znx_idft_apply(sweep.cols, &mut res, 0, &a, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -136,9 +128,7 @@ where
         let a = vec_znx_dft_backend_ref::<B>(&a);
         let rhs = vec_znx_dft_backend_ref::<B>(&rhs);
         let mut c = vec_znx_dft_backend_mut::<B>(&mut c);
-        for i in 0..sweep.cols {
-            module.vec_znx_dft_sub(&mut c, i, &a, i, &rhs, i);
-        }
+        module.vec_znx_dft_sub(sweep.cols, &mut c, 0, &a, 0, &rhs, 0);
         module.synchronize();
         black_box(());
     });
@@ -160,9 +150,7 @@ pub fn runner_vec_znx_dft_sub_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
     bencher.iter(|| {
         let a = vec_znx_dft_backend_ref::<B>(&a);
         let mut c = vec_znx_dft_backend_mut::<B>(&mut c);
-        for i in 0..sweep.cols {
-            module.vec_znx_dft_sub_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_dft_sub_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -184,9 +172,7 @@ pub fn runner_vec_znx_dft_sub_negate_assign<B: Backend<ZnxWord = i64>, M: Measur
     bencher.iter(|| {
         let a = vec_znx_dft_backend_ref::<B>(&a);
         let mut c = vec_znx_dft_backend_mut::<B>(&mut c);
-        for i in 0..sweep.cols {
-            module.vec_znx_dft_sub_negate_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_dft_sub_negate_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -218,21 +204,20 @@ pub fn runner_vec_znx_idft_normalize<B: Backend<ZnxWord = i64>, M: Measurement>(
     bencher.iter(|| {
         let mut a = vec_znx_dft_backend_mut::<B>(&mut a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_idft_normalize(
-                &mut res,
-                base2k,
-                base2k * sweep.size,
-                0,
-                i,
-                &mut a,
-                i,
-                base2k,
-                None,
-                None,
-                &mut scratch.borrow(),
-            );
-        }
+        module.vec_znx_idft_normalize(
+            sweep.cols,
+            &mut res,
+            base2k,
+            base2k * sweep.size,
+            0,
+            0,
+            &mut a,
+            0,
+            base2k,
+            None,
+            &mut [],
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });

@@ -240,6 +240,7 @@ macro_rules! conjugate_invariant_test_suite {
                     );
                     for p in [1, -1, 5, 17, 25, 29, -29, i64::MAX, i64::MIN + 1] {
                         module.vec_znx_automorphism(
+                            1,
                             p,
                             &mut vec_znx_backend_mut::<BE, ConjugateInvariant>(&mut auto),
                             0,
@@ -254,14 +255,16 @@ macro_rules! conjugate_invariant_test_suite {
                         }
                         module.vec_znx_dft_apply(
                             1,
+                            1,
                             0,
                             &mut dft.to_backend_mut(),
                             0,
                             &vec_znx_backend_ref::<BE, ConjugateInvariant>(&a),
                             0,
                         );
-                        module.vec_znx_dft_automorphism(p, &mut auto_dft.to_backend_mut(), 0, &dft.to_backend_ref(), 0);
+                        module.vec_znx_dft_automorphism(1, p, &mut auto_dft.to_backend_mut(), 0, &dft.to_backend_ref(), 0);
                         module.vec_znx_idft_apply(
+                            1,
                             &mut big.to_backend_mut(),
                             0,
                             &auto_dft.to_backend_ref(),
@@ -278,18 +281,20 @@ macro_rules! conjugate_invariant_test_suite {
                             }
                         }
                         module.vec_znx_automorphism_assign(
+                            1,
                             p,
                             &mut vec_znx_backend_mut::<BE, ConjugateInvariant>(&mut auto),
                             0,
                             &mut scratch.arena(),
                         );
-                        module.vec_znx_big_automorphism_assign(p, &mut big.to_backend_mut(), 0, &mut scratch.arena());
+                        module.vec_znx_big_automorphism_assign(1, p, &mut big.to_backend_mut(), 0, &mut scratch.arena());
                         for limb in 0..3 {
                             for j in 0..n {
                                 assert_eq!(big.at(0, limb)[j] as i128, auto.at(0, limb)[j] as i128);
                             }
                         }
                         module.vec_znx_dft_apply(
+                            1,
                             1,
                             0,
                             &mut auto_dft.to_backend_mut(),
@@ -302,6 +307,7 @@ macro_rules! conjugate_invariant_test_suite {
                                 &module, n, p,
                             );
                         module.vec_znx_dft_automorphism_add_with_plan(
+                            1,
                             &plan,
                             &mut auto_dft.to_backend_mut(),
                             0,
@@ -310,6 +316,7 @@ macro_rules! conjugate_invariant_test_suite {
                             &mut scratch.arena(),
                         );
                         module.vec_znx_idft_apply(
+                            1,
                             &mut big.to_backend_mut(),
                             0,
                             &auto_dft.to_backend_ref(),
@@ -329,12 +336,14 @@ macro_rules! conjugate_invariant_test_suite {
                     }
                     let mut ppol = module.svp_ppol_alloc::<ConjugateInvariant>(n, 1, PrepareHint::Reuse);
                     module.svp_ppol_prepare(
+                        1,
                         &mut ppol.to_backend_mut(),
                         0,
                         &::poulpy_hal::test_suite::scalar_znx_backend_ref::<BE, ConjugateInvariant>(&b),
                         0,
                     );
                     module.svp_apply_dft(
+                        1,
                         &mut dft.to_backend_mut(),
                         0,
                         &ppol.to_backend_ref(),
@@ -344,6 +353,7 @@ macro_rules! conjugate_invariant_test_suite {
                         &mut scratch.arena(),
                     );
                     module.vec_znx_idft_apply(
+                        1,
                         &mut big.to_backend_mut(),
                         0,
                         &dft.to_backend_ref(),
@@ -462,6 +472,7 @@ macro_rules! conjugate_invariant_test_suite {
                             &mut scratch.arena(),
                         );
                         module.vec_znx_idft_apply(
+                            1,
                             &mut big.to_backend_mut(),
                             0,
                             &dft.to_backend_ref(),

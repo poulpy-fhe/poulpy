@@ -311,7 +311,7 @@ where
     ) where
         for<'x> Self::BufMut<'x>: HostDataMut,
     {
-        check_fill_uniform(base2k, k, res, res_col);
+        check_fill_uniform(1, base2k, k, res, res_col);
         match module.uniform_prng(source) {
             PRNGId::ChaCha8 => {
                 let mut stream = crate::ChaCha8::stream(&source.new_private_seed(), 0);

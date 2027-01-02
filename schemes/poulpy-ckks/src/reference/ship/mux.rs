@@ -157,7 +157,7 @@ where
     let (mut sum_dft, mut scratch_2) = scratch_1.take_vec_znx_dft_scratch(n, 2, output_size);
     {
         let mut sum_dft_mut = sum_dft.to_backend_mut();
-        module.vec_znx_dft_zero_columns(2, &mut sum_dft_mut, 0);
+        module.vec_znx_dft_zero(2, &mut sum_dft_mut, 0);
         for (key, twist) in keys.iter().zip(twists) {
             BE::gglwe_product_fused(
                 module,
@@ -178,14 +178,14 @@ where
     {
         let mut res_big_mut = res_big.to_backend_mut();
         let sum_dft_ref = sum_dft.to_backend_ref();
-        module.vec_znx_idft_apply_columns(2, &mut res_big_mut, 0, &sum_dft_ref, 0, &mut scratch_3.borrow());
+        module.vec_znx_idft_apply(2, &mut res_big_mut, 0, &sum_dft_ref, 0, &mut scratch_3.borrow());
     }
     let k = ct.k().as_usize();
     GLWEToBackendMut::<BE>::set_canonical(ct, true);
     {
         let res_big_ref = res_big.to_backend_ref();
         let mut ct_mut = GLWEToBackendMut::<BE>::to_backend_mut(ct);
-        module.vec_znx_big_normalize_columns(
+        module.vec_znx_big_normalize(
             2,
             ct_mut.data_mut(),
             base2k,

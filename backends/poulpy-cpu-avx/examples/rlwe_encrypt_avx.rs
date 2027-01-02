@@ -58,10 +58,11 @@ fn main() {
     // s <- Z_{-1, 0, 1}[X]/(X^{N}+1)
     let mut s: ScalarZnx<AlignedBuf, i64> = module.scalar_znx_alloc(module.n(), 1);
     module.scalar_znx_fill_distribution(
+        1,
         &mut <ScalarZnx<AlignedBuf, i64> as ScalarZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut s),
         0,
         Distribution::TernaryProb(0.5),
-        &source.new_private_seed(),
+        &mut source,
     );
 
     // Buffer to store s in the DFT domain
@@ -69,6 +70,7 @@ fn main() {
 
     // s_dft <- DFT(s)
     module.svp_ppol_prepare(
+        1,
         &mut s_dft.to_backend_mut(),
         0,
         &<ScalarZnx<AlignedBuf, i64> as ScalarZnxToBackendRef<BackendImpl>>::to_backend_ref(&s),
@@ -84,6 +86,7 @@ fn main() {
 
     // Fill the second column with random values: ct = (0, a)
     module.vec_znx_fill_uniform_source(
+        1,
         base2k,
         base2k * ct_size,
         &mut <VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut ct),
@@ -94,19 +97,22 @@ fn main() {
     let mut buf_dft: VecZnxDftOwned<BackendImpl> = module.vec_znx_dft_alloc(module.n(), 1, ct_size);
 
     let ct_backend = <VecZnx<AlignedBuf, i64> as VecZnxToBackendRef<BackendImpl>>::to_backend_ref(&ct);
-    module.vec_znx_dft_apply(1, 0, &mut buf_dft.to_backend_mut(), 0, &ct_backend, 1);
+    module.vec_znx_dft_apply(1, 1, 0, &mut buf_dft.to_backend_mut(), 0, &ct_backend, 1);
 
     // Applies DFT(ct[1]) * DFT(s)
     module.svp_apply_dft_to_dft_assign(
+        1,                             // One column
         &mut buf_dft.to_backend_mut(), // DFT(ct[1] * s)
         0,                             // Selects the first column of res
         &s_dft.to_backend_ref(),       // DFT(s)
         0,                             // Selects the first column of s_dft
+        0,                             // The step between columns of s_dft
     );
 
     // BIG(ct[1] * s) <- IDFT(DFT(ct[1] * s)) (not normalized)
     let mut buf_big: VecZnxBigOwned<BackendImpl> = module.vec_znx_big_alloc(module.n(), 1, ct_size);
     module.vec_znx_idft_apply(
+        1,
         &mut buf_big.to_backend_mut(),
         0,
         &buf_dft.to_backend_ref(),
@@ -124,6 +130,7 @@ fn main() {
     want.iter_mut().for_each(|x| *x = source.next_u64n(16, 15) as i64);
     m.encode_vec_i64(base2k, 0, log_scale, &want);
     module.vec_znx_normalize_assign(
+        1,
         base2k,
         msg_size * base2k,
         0,
@@ -134,6 +141,7 @@ fn main() {
 
     // m - BIG(ct[1] * s)
     module.vec_znx_big_sub_small_negate_assign(
+        1, // One column
         &mut buf_big.to_backend_mut(),
         0, // Selects the first column of the receiver
         &<VecZnx<AlignedBuf, i64> as VecZnxToBackendRef<BackendImpl>>::to_backend_ref(&m),
@@ -143,27 +151,29 @@ fn main() {
     // Normalizes back to VecZnx
     // ct[0] <- m - BIG(c1 * s)
     module.vec_znx_big_normalize(
+        1,
         &mut <VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut ct),
         base2k,
         ct_size * base2k,
         0,
-        0, // Selects the first column of ct (ct[0])
+        0,
         &buf_big.to_backend_ref(),
         base2k,
-        0, // Selects the first column of buf_big
-        None,
+        0,
+        &mut [],
         &mut scratch.borrow(),
     );
 
     // Add noise to ct[0]
     // ct[0] <- ct[0] + e
     module.vec_znx_add_noise(
+        1,
         base2k,
         base2k * ct_size,
         &mut <VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut ct),
-        0, // Selects the first column of ct (ct[0])
+        0,
         noise,
-        &source.new_private_seed(),
+        &mut source,
     );
 
     // Final ciphertext: ct = (-a * s + m + e, a)
@@ -172,16 +182,12 @@ fn main() {
 
     // DFT(ct[1] * s)
     let ct_backend = <VecZnx<AlignedBuf, i64> as VecZnxToBackendRef<BackendImpl>>::to_backend_ref(&ct);
-    module.vec_znx_dft_apply(1, 0, &mut buf_dft.to_backend_mut(), 0, &ct_backend, 1);
-    module.svp_apply_dft_to_dft_assign(
-        &mut buf_dft.to_backend_mut(),
-        0, // Selects the first column of res.
-        &s_dft.to_backend_ref(),
-        0,
-    );
+    module.vec_znx_dft_apply(1, 1, 0, &mut buf_dft.to_backend_mut(), 0, &ct_backend, 1);
+    module.svp_apply_dft_to_dft_assign(1, &mut buf_dft.to_backend_mut(), 0, &s_dft.to_backend_ref(), 0, 0);
 
     // BIG(c1 * s) = IDFT(DFT(c1 * s))
     module.vec_znx_idft_apply(
+        1,
         &mut buf_big.to_backend_mut(),
         0,
         &buf_dft.to_backend_ref(),
@@ -191,6 +197,7 @@ fn main() {
 
     // BIG(c1 * s) + ct[0]
     module.vec_znx_big_add_small_assign(
+        1,
         &mut buf_big.to_backend_mut(),
         0,
         &<VecZnx<AlignedBuf, i64> as VecZnxToBackendRef<BackendImpl>>::to_backend_ref(&ct),
@@ -200,6 +207,7 @@ fn main() {
     // m + e <- BIG(ct[1] * s + ct[0])
     let mut res = module.vec_znx_alloc(module.n(), 1, ct_size);
     module.vec_znx_big_normalize(
+        1,
         &mut <VecZnx<AlignedBuf, i64> as VecZnxToBackendMut<BackendImpl>>::to_backend_mut(&mut res),
         base2k,
         ct_size * base2k,
@@ -208,7 +216,7 @@ fn main() {
         &buf_big.to_backend_ref(),
         base2k,
         0,
-        None,
+        &mut [],
         &mut scratch.borrow(),
     );
 

@@ -284,6 +284,7 @@ backend_test_suite! {
         test_vec_znx_mul_xp_minus_one_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_assign_derived,
         test_scalar_znx_ci_embed_derived => poulpy_hal::test_suite::derived::test_scalar_znx_ci_embed_derived,
         test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
     }
 }
 
@@ -330,6 +331,7 @@ backend_test_suite! {
         test_vec_znx_mul_xp_minus_one_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_assign_derived,
         test_scalar_znx_ci_embed_derived => poulpy_hal::test_suite::derived::test_scalar_znx_ci_embed_derived,
         test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+        test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
     }
 }
 
@@ -480,6 +482,7 @@ fn test_vec_znx_rsh_assign_multi_limb_matches_rsh() {
             module.vec_znx_fill_uniform_source_all(base2k, size * base2k, &mut a_be, &mut source);
             let mut want_be = module.vec_znx_alloc(n, 1, size);
             module.vec_znx_rsh(
+                1,
                 base2k,
                 k,
                 &mut vec_znx_backend_mut::<NTT4x30Oracle, Standard>(&mut want_be),
@@ -490,6 +493,7 @@ fn test_vec_znx_rsh_assign_multi_limb_matches_rsh() {
             );
             let mut got_be = a_be.clone();
             module.vec_znx_rsh_assign(
+                1,
                 base2k,
                 k,
                 &mut vec_znx_backend_mut::<NTT4x30Oracle, Standard>(&mut got_be),
@@ -648,21 +652,24 @@ where
                         module.vec_znx_fill_uniform_source_all(1, a_size, &mut a, &mut source);
                         module.vec_znx_fill_uniform_source_all(62, a_size * 62, &mut x, &mut source);
                         module.vec_znx_sub_negate_assign(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut a),
                             0,
                             &vec_znx_backend_ref::<BE, Rg>(&x),
                             0,
                         );
                         module.vec_znx_add_assign(
+                            1,
                             &mut vec_znx_backend_mut::<BE, Rg>(&mut a),
                             0,
                             &vec_znx_backend_ref::<BE, Rg>(&x),
                             0,
                         );
                         let mut big = module.vec_znx_big_alloc(module.n(), 1, a_size);
-                        module.vec_znx_big_from_small(&mut big.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&a), 0);
+                        module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), 0, &vec_znx_backend_ref::<BE, Rg>(&a), 0);
                         let mut res = module.vec_znx_alloc(module.n(), 1, res_size);
                         module.vec_znx_big_normalize(
+                            1,
                             &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut res),
                             res_base2k,
                             res_size * res_base2k,
@@ -671,7 +678,7 @@ where
                             &big.to_backend_ref(),
                             a_base2k,
                             0,
-                            None,
+                            &mut [],
                             &mut scratch.arena(),
                         );
                         let bound: i64 = 1 << (res_base2k - 1);

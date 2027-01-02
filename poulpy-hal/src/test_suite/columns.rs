@@ -1,24 +1,30 @@
-//! The column forms against the operations they repeat.
+//! Every operation on several columns against the same operation on one column at a time.
 //!
-//! Each test runs a `_columns` operation on a range of columns and the operation itself on every column of that range, on
-//! equal destinations, and compares whole destinations, the columns outside the range included. Their arenas hold what the
-//! query of the operation reports and no more. The witnesses of a rounding are compared with its destination. A range past the last column of an operand must be refused before the
-//! destination is written. DFT-domain results are compared after their inverse transform.
+//! Each test runs an operation on a range of columns, then on every column of that range alone, on equal destinations, and
+//! compares whole destinations, the columns outside the range included. The arenas hold what the query of the operation
+//! reports and no more. The witnesses of a rounding are compared with its destination. A range past the last column of an
+//! operand must be refused before the destination is written. DFT-domain results are compared after their inverse transform.
 
 use crate::{
     api::{
-        CnvOps, CnvPVecAlloc, ScalarZnxAutomorphism, ScalarZnxCIEmbed, ScalarZnxFillDistribution, SvpApplyDftToDft,
-        SvpApplyDftToDftAssign, SvpPPolAlloc, SvpPPolCopy, SvpPPolPrepare, VecZnxAddAssign, VecZnxAutomorphism,
-        VecZnxAutomorphismAssign, VecZnxAutomorphismAssignTmpBytes, VecZnxBigAddAssign, VecZnxBigAddNoise, VecZnxBigAddSmall,
-        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigAutomorphismAssign, VecZnxBigAutomorphismAssignTmpBytes,
-        VecZnxBigFromSmall, VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxBigSubSmallA,
-        VecZnxBigSubSmallAssign, VecZnxBigSubSmallNegateAssign, VecZnxCIEmbed, VecZnxCopy, VecZnxDftAddAssign, VecZnxDftAlloc,
-        VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes, VecZnxDftAutomorphismPlan,
-        VecZnxDftCopy, VecZnxDftSubAssign, VecZnxDftSubNegateAssign, VecZnxDftZero, VecZnxFillUniformSource,
-        VecZnxFillUniformSourceAll, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes, VecZnxIdftApply,
-        VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes, VecZnxIdftNormalizeTmpBytes,
-        VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRsh, VecZnxRshTmpBytes, VecZnxSwitchRing,
-        VecZnxZero,
+        CnvOps, CnvPVecAlloc, ScalarZnxAutomorphism, ScalarZnxCIEmbed, ScalarZnxFillDistribution, SvpApplyDft,
+        SvpApplyDftTmpBytes, SvpApplyDftToDft, SvpApplyDftToDftAssign, SvpPPolAlloc, SvpPPolCopy, SvpPPolPrepare, VecZnxAdd,
+        VecZnxAddAssign, VecZnxAddNoise, VecZnxAddScalarAssign, VecZnxAutomorphism, VecZnxAutomorphismAssign,
+        VecZnxAutomorphismAssignTmpBytes, VecZnxBigAdd, VecZnxBigAddAssign, VecZnxBigAddNoise, VecZnxBigAddSmall,
+        VecZnxBigAddSmallAssign, VecZnxBigAlloc, VecZnxBigAutomorphism, VecZnxBigAutomorphismAssign,
+        VecZnxBigAutomorphismAssignTmpBytes, VecZnxBigFromSmall, VecZnxBigInnerSum, VecZnxBigNegate, VecZnxBigNegateAssign,
+        VecZnxBigNormalize, VecZnxBigNormalizeCarryTmpBytes, VecZnxBigNormalizeTmpBytes, VecZnxBigScalarProduct, VecZnxBigSub,
+        VecZnxBigSubAssign, VecZnxBigSubNegateAssign, VecZnxBigSubSmallA, VecZnxBigSubSmallAssign, VecZnxBigSubSmallB,
+        VecZnxBigSubSmallNegateAssign, VecZnxCIEmbed, VecZnxCITrace, VecZnxCopy, VecZnxDftAdd, VecZnxDftAddAssign,
+        VecZnxDftAlloc, VecZnxDftApply, VecZnxDftAutomorphism, VecZnxDftAutomorphismAddWithPlanTmpBytes,
+        VecZnxDftAutomorphismPlan, VecZnxDftCopy, VecZnxDftSub, VecZnxDftSubAssign, VecZnxDftSubNegateAssign, VecZnxDftZero,
+        VecZnxFillUniformSource, VecZnxFillUniformSourceAll, VecZnxGadgetDecompose, VecZnxGadgetDecomposeTmpBytes,
+        VecZnxIdftApply, VecZnxIdftApplyTmpBytes, VecZnxIdftNormalize, VecZnxIdftNormalizeCarryTmpBytes,
+        VecZnxIdftNormalizeTmpBytes, VecZnxLsh, VecZnxLshAdd, VecZnxLshAssign, VecZnxLshSub, VecZnxLshTmpBytes,
+        VecZnxMulXpMinusOne, VecZnxMulXpMinusOneAssign, VecZnxMulXpMinusOneAssignTmpBytes, VecZnxNegate, VecZnxNegateAssign,
+        VecZnxNormalize, VecZnxNormalizeAssign, VecZnxNormalizeTmpBytes, VecZnxRotate, VecZnxRotateAssign,
+        VecZnxRotateAssignTmpBytes, VecZnxRsh, VecZnxRshAdd, VecZnxRshAssign, VecZnxRshSub, VecZnxRshTmpBytes, VecZnxSub,
+        VecZnxSubAssign, VecZnxSubNegateAssign, VecZnxSwitchRing, VecZnxZero,
     },
     layouts::{
         Backend, CnvDftAccTerm, CnvPVecLToBackendMut, CnvPVecLToBackendRef, CnvPVecRToBackendMut, CnvPVecRToBackendRef,
@@ -42,13 +48,13 @@ const COLS: usize = 4;
 /// Column ranges `(cols, res_col, a_col)`, empty ones included.
 const RANGES: [(usize, usize, usize); 6] = [(4, 0, 0), (3, 1, 0), (2, 0, 2), (1, 3, 1), (0, 0, 0), (0, COLS, COLS)];
 
-/// Columns of the destination of a form over pairs of columns: the pairs `i <= j` of [`COLS`] columns, and one more.
+/// Columns of the destination of an operation over pairs of columns: the pairs `i <= j` of [`COLS`] columns, and one more.
 const PAIR_COLS: usize = COLS * (COLS + 1) / 2 + 1;
 
 /// Limbs `(res_size, a_size)`: equal, `res` shorter, `res` longer.
 const SIZES: [(usize, usize); 3] = [(3, 3), (2, 4), (4, 2)];
 
-/// The columns a form goes through.
+/// The columns an operation goes through.
 struct Form {
     /// Columns between two destinations: 0 for a sum.
     res_step: usize,
@@ -69,10 +75,22 @@ const SUM: Form = Form {
     reads_a: true,
 };
 
-/// Compares `columns(res, cols, res_col, a_col)` with the calls `single(res, res_col, a_col)` it stands for, on
-/// destinations `fresh` makes equal and `host` reads back.
+/// Compares `op(res, cols, res_col, a_col)` with `op` on each of its columns alone, on destinations `fresh` makes equal and
+/// `host` reads back.
 #[track_caller]
 fn compare<T>(
+    name: &str,
+    form: Form,
+    fresh: impl Fn() -> T,
+    host: impl Fn(&T) -> Vec<u8>,
+    op: impl Fn(&mut T, usize, usize, usize),
+) {
+    compare_calls(name, form, fresh, host, &op, |res, res_col, a_col| op(res, 1, res_col, a_col))
+}
+
+/// [`compare`] of `columns(res, cols, res_col, a_col)` with other calls, `single(res, res_col, a_col)` for each column.
+#[track_caller]
+fn compare_calls<T>(
     name: &str,
     form: Form,
     fresh: impl Fn() -> T,
@@ -145,7 +163,7 @@ where
     let a = vec_znx_backend_ref::<BE, Rg>(&a);
     let mut res = module.vec_znx_big_alloc(n, cols, size);
     for col in 0..cols {
-        module.vec_znx_big_from_small(&mut res.to_backend_mut(), col, &a, col % COLS);
+        module.vec_znx_big_from_small(1, &mut res.to_backend_mut(), col, &a, col % COLS);
     }
     res
 }
@@ -180,12 +198,12 @@ where
     let a = vec_znx_backend_ref::<BE, Rg>(&a);
     let mut res = module.vec_znx_dft_alloc(n, cols, size);
     for col in 0..cols {
-        module.vec_znx_dft_apply(1, 0, &mut res.to_backend_mut(), col, &a, col % COLS);
+        module.vec_znx_dft_apply(1, 1, 0, &mut res.to_backend_mut(), col, &a, col % COLS);
     }
     res
 }
 
-/// Compares `columns(res, cols, res_col, a_col)`, a form over the pairs of `cols` columns from `a_col`, with the calls
+/// Compares `columns(res, cols, res_col, a_col)`, an operation over the pairs of `cols` columns from `a_col`, with the calls
 /// `single(res, res_col, i, j)` it stands for: `i < j` in row order, and `i = j` when `diagonal`.
 #[track_caller]
 fn compare_pairs<T>(
@@ -360,6 +378,7 @@ where
     let mut res: VecZnxBigOwned<BE, Rg> = module.vec_znx_big_alloc(a.n(), a.cols(), a.size());
     for col in 0..a.cols() {
         module.vec_znx_idft_apply(
+            1,
             &mut res.to_backend_mut(),
             col,
             &a.to_backend_ref(),
@@ -370,12 +389,27 @@ where
     BE::to_host_bytes(DataView::data(&res))
 }
 
-/// The column forms of the operations on small vectors.
+/// The operations on small vectors.
 pub fn test_vec_znx_columns<BE: TestBackend<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     Module<BE>: VecZnxZero<BE, Rg>
         + VecZnxCopy<BE, Rg>
+        + VecZnxAdd<BE, Rg>
         + VecZnxAddAssign<BE, Rg>
+        + VecZnxSub<BE, Rg>
+        + VecZnxSubAssign<BE, Rg>
+        + VecZnxSubNegateAssign<BE, Rg>
+        + VecZnxNegate<BE, Rg>
+        + VecZnxNegateAssign<BE, Rg>
+        + VecZnxAddScalarAssign<BE, Rg>
+        + VecZnxLsh<BE, Rg>
+        + VecZnxLshAdd<BE, Rg>
+        + VecZnxLshSub<BE, Rg>
+        + VecZnxLshAssign<BE, Rg>
+        + VecZnxLshTmpBytes
+        + VecZnxRshAdd<BE, Rg>
+        + VecZnxRshSub<BE, Rg>
+        + VecZnxRshAssign<BE, Rg>
         + VecZnxNormalize<BE, Rg>
         + VecZnxNormalizeAssign<BE, Rg>
         + VecZnxNormalizeTmpBytes
@@ -396,34 +430,49 @@ where
         let a = small::<BE, Rg>(module, n, a_size, base2k, 2);
         let a = vec_znx_backend_ref::<BE, Rg>(&a);
 
-        compare(
-            "vec_znx_zero",
-            ASSIGN,
-            fresh,
-            host,
-            |res, cols, res_col, _| module.vec_znx_zero_columns(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col),
-            |res, res_col, _| module.vec_znx_zero(&mut vec_znx_backend_mut::<BE, Rg>(res), res_col),
-        );
-        compare(
-            "vec_znx_copy",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_copy_columns(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_copy(&mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col),
-        );
-        compare(
-            "vec_znx_add_assign",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_add_columns_assign(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_add_assign(&mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col),
-        );
+        compare("vec_znx_zero", ASSIGN, fresh, host, |res, cols, res_col, _| {
+            module.vec_znx_zero(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col)
+        });
+        compare("vec_znx_copy", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_copy(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+        });
+        compare("vec_znx_add_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_add_assign(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+        });
+
+        // The first operand is read from `res_col`, the second from `a_col`.
+        let b = small::<BE, Rg>(module, n, a_size, base2k, 3);
+        let b = vec_znx_backend_ref::<BE, Rg>(&b);
+        compare("vec_znx_add", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_add(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &b, res_col, &a, a_col)
+        });
+        compare("vec_znx_sub", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_sub(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &b, res_col, &a, a_col)
+        });
+        compare("vec_znx_sub_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_sub_assign(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+        });
+        compare("vec_znx_sub_negate_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_sub_negate_assign(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+        });
+        compare("vec_znx_negate", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_negate(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+        });
+        compare("vec_znx_negate_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+            module.vec_znx_negate_assign(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col)
+        });
+        let one = scalar::<BE, Rg>(module, n, base2k, 5);
+        let one = scalar_znx_backend_ref::<BE, Rg>(&one);
+        compare("vec_znx_add_scalar_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_add_scalar_assign(
+                cols,
+                &mut vec_znx_backend_mut::<BE, Rg>(res),
+                res_col,
+                res_size - 1,
+                &one,
+                a_col,
+            )
+        });
 
         // Destinations of their own: in one allocation, evenly spaced or not, in several ones, and of several sizes.
         for (count, a_col) in [(0usize, 0usize), (1, 3), (2, 1), (COLS, 0)] {
@@ -453,7 +502,7 @@ where
                             module.vec_znx_copy_columns_to(&mut res, &a, a_col);
                         } else {
                             for (c, res) in res.iter_mut().enumerate() {
-                                module.vec_znx_copy(res, 0, &a, a_col + c);
+                                module.vec_znx_copy(1, res, 0, &a, a_col + c);
                             }
                         }
                         drop(res);
@@ -484,152 +533,156 @@ where
         for (res_base2k, res_offset) in [(base2k, 0i64), (base2k, 7), (base2k - 1, 0), (base2k - 1, -5)] {
             let res_k = res_size * res_base2k - 1;
             let scratch = || poisoned_arena::<BE>(module.vec_znx_normalize_tmp_bytes());
-            compare(
-                "vec_znx_normalize",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    module.vec_znx_normalize_columns(
-                        cols,
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_base2k,
-                        res_k,
-                        res_offset,
-                        res_col,
-                        &a,
-                        base2k,
-                        a_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-                |res, res_col, a_col| {
-                    module.vec_znx_normalize(
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_base2k,
-                        res_k,
-                        res_offset,
-                        res_col,
-                        &a,
-                        base2k,
-                        a_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-            );
+            compare("vec_znx_normalize", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_normalize(
+                    cols,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_base2k,
+                    res_k,
+                    res_offset,
+                    res_col,
+                    &a,
+                    base2k,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
             // In place, a shift moves down and keeps the whole precision.
             let offset = -res_offset.abs();
             let k = if offset == 0 { res_k } else { res_size * res_base2k };
-            compare(
-                "vec_znx_normalize_assign",
-                ASSIGN,
-                fresh,
-                host,
-                |res, cols, res_col, _| {
-                    module.vec_znx_normalize_columns_assign(
-                        cols,
-                        res_base2k,
-                        k,
-                        offset,
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-                |res, res_col, _| {
-                    module.vec_znx_normalize_assign(
-                        res_base2k,
-                        k,
-                        offset,
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-            );
+            compare("vec_znx_normalize_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+                module.vec_znx_normalize_assign(
+                    cols,
+                    res_base2k,
+                    k,
+                    offset,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &mut scratch().borrow(),
+                )
+            });
         }
 
         for shift in [0usize, 3, base2k + 2] {
+            let scratch = || poisoned_arena::<BE>(module.vec_znx_lsh_tmp_bytes(res_size));
+            compare("vec_znx_lsh", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_lsh(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_lsh_add", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_lsh_add(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_lsh_sub", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_lsh_sub(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_lsh_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+                module.vec_znx_lsh_assign(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &mut scratch().borrow(),
+                )
+            });
             let scratch = || poisoned_arena::<BE>(module.vec_znx_rsh_tmp_bytes(res_size));
-            compare(
-                "vec_znx_rsh",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    let (mut res, mut scratch) = (vec_znx_backend_mut::<BE, Rg>(res), scratch());
-                    module.vec_znx_rsh_columns(cols, base2k, shift, &mut res, res_col, &a, a_col, &mut scratch.borrow())
-                },
-                |res, res_col, a_col| {
-                    let (mut res, mut scratch) = (vec_znx_backend_mut::<BE, Rg>(res), scratch());
-                    module.vec_znx_rsh(base2k, shift, &mut res, res_col, &a, a_col, &mut scratch.borrow())
-                },
-            );
+            compare("vec_znx_rsh", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_rsh(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_rsh_add", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_rsh_add(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_rsh_sub", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_rsh_sub(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_rsh_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+                module.vec_znx_rsh_assign(
+                    cols,
+                    base2k,
+                    shift,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &mut scratch().borrow(),
+                )
+            });
         }
 
         // Digits of one limb, whole and not.
         for k_digit in [base2k, base2k - 3] {
             let scratch = || poisoned_arena::<BE>(module.vec_znx_gadget_decompose_tmp_bytes());
-            compare(
-                "vec_znx_gadget_decompose",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    let (mut res, mut scratch) = (vec_znx_backend_mut::<BE, Rg>(res), scratch());
-                    module.vec_znx_gadget_decompose_columns(
-                        cols,
-                        &mut res,
-                        res_col,
-                        &a,
-                        a_col,
-                        base2k,
-                        k_digit,
-                        &mut scratch.borrow(),
-                    )
-                },
-                |res, res_col, a_col| {
-                    let (mut res, mut scratch) = (vec_znx_backend_mut::<BE, Rg>(res), scratch());
-                    module.vec_znx_gadget_decompose(&mut res, res_col, &a, a_col, base2k, k_digit, &mut scratch.borrow())
-                },
-            );
+            compare("vec_znx_gadget_decompose", EACH, fresh, host, |res, cols, res_col, a_col| {
+                let (mut res, mut scratch) = (vec_znx_backend_mut::<BE, Rg>(res), scratch());
+                module.vec_znx_gadget_decompose(cols, &mut res, res_col, &a, a_col, base2k, k_digit, &mut scratch.borrow())
+            });
         }
 
         for p in [1i64, 5, -3] {
-            compare(
-                "vec_znx_automorphism",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    module.vec_znx_automorphism_columns(cols, p, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
-                },
-                |res, res_col, a_col| module.vec_znx_automorphism(p, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col),
-            );
+            compare("vec_znx_automorphism", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_automorphism(cols, p, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+            });
             let scratch = || poisoned_arena::<BE>(module.vec_znx_automorphism_assign_tmp_bytes());
-            compare(
-                "vec_znx_automorphism_assign",
-                ASSIGN,
-                fresh,
-                host,
-                |res, cols, res_col, _| {
-                    module.vec_znx_automorphism_columns_assign(
-                        cols,
-                        p,
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-                |res, res_col, _| {
-                    module.vec_znx_automorphism_assign(
-                        p,
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-            );
+            compare("vec_znx_automorphism_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+                module.vec_znx_automorphism_assign(
+                    cols,
+                    p,
+                    &mut vec_znx_backend_mut::<BE, Rg>(res),
+                    res_col,
+                    &mut scratch().borrow(),
+                )
+            });
         }
 
         // To a larger ring, to an equal one, and to a smaller one.
@@ -642,20 +695,19 @@ where
                 || small::<BE, Rg>(module, res_n, res_size, base2k, 4),
                 host,
                 |res, cols, res_col, a_col| {
-                    module.vec_znx_switch_ring_columns(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+                    module.vec_znx_switch_ring(cols, &mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
                 },
-                |res, res_col, a_col| module.vec_znx_switch_ring(&mut vec_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col),
             );
         }
     }
 }
 
-/// The column forms of the embeddings of the conjugate-invariant ring.
+/// The maps between the conjugate-invariant and the standard ring.
 pub fn test_ci_embed_columns<BE: TestBackend<ConjugateInvariant> + HalVecZnxCIImpl + HalScalarZnxCIImpl>(
     params: &TestParams,
     module: &Module<BE>,
 ) where
-    Module<BE>: VecZnxCIEmbed<BE> + ScalarZnxCIEmbed<BE>,
+    Module<BE>: VecZnxCIEmbed<BE> + VecZnxCITrace<BE> + ScalarZnxCIEmbed<BE>,
 {
     let (n, base2k) = (params.n.max(2 * BE::MIN_DEGREE), params.base2k);
     for (res_size, a_size) in SIZES {
@@ -667,9 +719,25 @@ pub fn test_ci_embed_columns<BE: TestBackend<ConjugateInvariant> + HalVecZnxCIIm
             || small::<BE, Standard>(module, n, res_size, base2k, 1),
             |res| BE::to_host_bytes(res.data()),
             |res, cols, res_col, a_col| {
-                module.vec_znx_ci_embed_columns(cols, &mut vec_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col)
+                module.vec_znx_ci_embed(cols, &mut vec_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col)
             },
-            |res, res_col, a_col| module.vec_znx_ci_embed(&mut vec_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col),
+        );
+        let a = small::<BE, Standard>(module, n, a_size, base2k, 3);
+        let a = vec_znx_backend_ref::<BE, Standard>(&a);
+        compare(
+            "vec_znx_ci_trace",
+            EACH,
+            || small::<BE, ConjugateInvariant>(module, n / 2, res_size, base2k, 1),
+            |res| BE::to_host_bytes(res.data()),
+            |res, cols, res_col, a_col| {
+                module.vec_znx_ci_trace(
+                    cols,
+                    &mut vec_znx_backend_mut::<BE, ConjugateInvariant>(res),
+                    res_col,
+                    &a,
+                    a_col,
+                )
+            },
         );
     }
 
@@ -681,10 +749,62 @@ pub fn test_ci_embed_columns<BE: TestBackend<ConjugateInvariant> + HalVecZnxCIIm
         || scalar::<BE, Standard>(module, n, base2k, 1),
         |res| BE::to_host_bytes(&res.data),
         |res, cols, res_col, a_col| {
-            module.scalar_znx_ci_embed_columns(cols, &mut scalar_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col)
+            module.scalar_znx_ci_embed(cols, &mut scalar_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col)
         },
-        |res, res_col, a_col| module.scalar_znx_ci_embed(&mut scalar_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col),
     );
+}
+
+/// The products by monomials.
+pub fn test_vec_znx_monomial_columns<BE: TestBackend>(params: &TestParams, module: &Module<BE>)
+where
+    Module<BE>: VecZnxRotate<BE>
+        + VecZnxRotateAssign<BE>
+        + VecZnxRotateAssignTmpBytes
+        + VecZnxMulXpMinusOne<BE>
+        + VecZnxMulXpMinusOneAssign<BE>
+        + VecZnxMulXpMinusOneAssignTmpBytes,
+{
+    let (n, base2k) = (params.n, params.base2k);
+    let host = |a: &Small<BE, Standard>| BE::to_host_bytes(a.data());
+    for (res_size, a_size) in SIZES {
+        let fresh = || small::<BE, Standard>(module, n, res_size, base2k, 1);
+        let a = small::<BE, Standard>(module, n, a_size, base2k, 2);
+        let a = vec_znx_backend_ref::<BE, Standard>(&a);
+        for p in [0i64, 5, -3, n as i64 + 1] {
+            compare("vec_znx_rotate", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_rotate(cols, p, &mut vec_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col)
+            });
+            let scratch = || poisoned_arena::<BE>(module.vec_znx_rotate_assign_tmp_bytes());
+            compare("vec_znx_rotate_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+                module.vec_znx_rotate_assign(
+                    cols,
+                    p,
+                    &mut vec_znx_backend_mut::<BE, Standard>(res),
+                    res_col,
+                    &mut scratch().borrow(),
+                )
+            });
+            compare("vec_znx_mul_xp_minus_one", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_mul_xp_minus_one(cols, p, &mut vec_znx_backend_mut::<BE, Standard>(res), res_col, &a, a_col)
+            });
+            let scratch = || poisoned_arena::<BE>(module.vec_znx_mul_xp_minus_one_assign_tmp_bytes(res_size));
+            compare(
+                "vec_znx_mul_xp_minus_one_assign",
+                ASSIGN,
+                fresh,
+                host,
+                |res, cols, res_col, _| {
+                    module.vec_znx_mul_xp_minus_one_assign(
+                        cols,
+                        p,
+                        &mut vec_znx_backend_mut::<BE, Standard>(res),
+                        res_col,
+                        &mut scratch().borrow(),
+                    )
+                },
+            );
+        }
+    }
 }
 
 /// [`COLS`] uniform scalars, the same at every call with equal arguments.
@@ -700,6 +820,7 @@ fn scalar<BE: TestBackend<Rg>, Rg: Ring>(
         let mut res = ScalarZnxAsVecZnxBackendMut::<BE, Rg>::as_vec_znx_backend_mut(&mut res);
         crate::api::VecZnxFillUniformSource::<BE, Rg>::vec_znx_fill_uniform_source(
             module,
+            1,
             base2k,
             base2k,
             &mut res,
@@ -710,7 +831,7 @@ fn scalar<BE: TestBackend<Rg>, Rg: Ring>(
     res
 }
 
-/// The column form of the automorphism of scalars.
+/// The automorphism of scalars.
 pub fn test_scalar_znx_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg>, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     Module<BE>: ScalarZnxAutomorphism<BE, Rg>,
@@ -724,23 +845,30 @@ where
             || scalar::<BE, Rg>(module, params.n, params.base2k, 1),
             |res| BE::to_host_bytes(&res.data),
             |res, cols, res_col, a_col| {
-                module.scalar_znx_automorphism_columns(cols, p, &mut scalar_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
-            },
-            |res, res_col, a_col| {
-                module.scalar_znx_automorphism(p, &mut scalar_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
+                module.scalar_znx_automorphism(cols, p, &mut scalar_znx_backend_mut::<BE, Rg>(res), res_col, &a, a_col)
             },
         );
     }
 }
 
-/// The column forms of the operations on big coefficients.
+/// The operations on big coefficients.
 pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl, Rg: Ring>(
     params: &TestParams,
     module: &Module<BE>,
 ) where
     Module<BE>: VecZnxBigAlloc<BE>
         + VecZnxBigFromSmall<BE, Rg>
+        + VecZnxBigAdd<BE, Rg>
         + VecZnxBigAddAssign<BE, Rg>
+        + VecZnxBigSub<BE, Rg>
+        + VecZnxBigSubAssign<BE, Rg>
+        + VecZnxBigSubNegateAssign<BE, Rg>
+        + VecZnxBigNegate<BE, Rg>
+        + VecZnxBigNegateAssign<BE, Rg>
+        + VecZnxBigSubSmallB<BE, Rg>
+        + VecZnxBigAutomorphism<BE, Rg>
+        + VecZnxBigInnerSum<BE, Rg>
+        + VecZnxBigScalarProduct<BE, Rg>
         + VecZnxBigAddSmall<BE, Rg>
         + VecZnxBigAddSmallAssign<BE, Rg>
         + VecZnxBigSubSmallA<BE, Rg>
@@ -762,67 +890,89 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
         let a = small::<BE, Rg>(module, n, a_size, base2k, 3);
         let a = vec_znx_backend_ref::<BE, Rg>(&a);
 
-        compare(
-            "vec_znx_big_add_assign",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_big_add_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a_big, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_big_add_assign(&mut res.to_backend_mut(), res_col, &a_big, a_col),
-        );
-        compare(
-            "vec_znx_big_sum_columns",
+        compare("vec_znx_big_add_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_add_assign(cols, &mut res.to_backend_mut(), res_col, &a_big, a_col)
+        });
+        compare_calls(
+            "vec_znx_big_sum_columns_add_assign",
             SUM,
             fresh,
             host,
             |res, cols, res_col, a_col| {
                 module.vec_znx_big_sum_columns_add_assign(cols, &mut res.to_backend_mut(), res_col, &a_big, a_col)
             },
-            |res, res_col, a_col| module.vec_znx_big_add_assign(&mut res.to_backend_mut(), res_col, &a_big, a_col),
+            |res, res_col, a_col| module.vec_znx_big_add_assign(1, &mut res.to_backend_mut(), res_col, &a_big, a_col),
         );
 
+        let b_big = big::<BE, Rg>(module, n, a_size, base2k, 4);
+        let b_big = b_big.to_backend_ref();
+        compare("vec_znx_big_from_small", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_from_small(cols, &mut res.to_backend_mut(), res_col, &a, a_col)
+        });
+        compare("vec_znx_big_sub_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_sub_assign(cols, &mut res.to_backend_mut(), res_col, &a_big, a_col)
+        });
+        compare(
+            "vec_znx_big_sub_negate_assign",
+            EACH,
+            fresh,
+            host,
+            |res, cols, res_col, a_col| {
+                module.vec_znx_big_sub_negate_assign(cols, &mut res.to_backend_mut(), res_col, &a_big, a_col)
+            },
+        );
+        compare("vec_znx_big_negate", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_negate(cols, &mut res.to_backend_mut(), res_col, &a_big, a_col)
+        });
+        compare("vec_znx_big_negate_assign", ASSIGN, fresh, host, |res, cols, res_col, _| {
+            module.vec_znx_big_negate_assign(cols, &mut res.to_backend_mut(), res_col)
+        });
+        if res_size <= a_size {
+            compare("vec_znx_big_inner_sum", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_big_inner_sum(cols, &mut res.to_backend_mut(), res_col, 1, &a_big, a_col)
+            });
+            let weights = scalar::<BE, Rg>(module, n, base2k, 5);
+            let weights = scalar_znx_backend_ref::<BE, Rg>(&weights);
+            compare(
+                "vec_znx_big_scalar_product",
+                EACH,
+                fresh,
+                host,
+                |res, cols, res_col, a_col| {
+                    module.vec_znx_big_scalar_product(cols, &mut res.to_backend_mut(), res_col, &a, a_col, &weights, res_col)
+                },
+            );
+        }
+
         // The first operand is read from `res_col`, the second from `a_col`.
-        compare(
-            "vec_znx_big_add_small",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_big_add_small_columns(cols, &mut res.to_backend_mut(), res_col, &a_big, res_col, &a, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_big_add_small(&mut res.to_backend_mut(), res_col, &a_big, res_col, &a, a_col),
-        );
-        compare(
-            "vec_znx_big_sub_small_a",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_big_sub_small_a_columns(cols, &mut res.to_backend_mut(), res_col, &a, res_col, &a_big, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_big_sub_small_a(&mut res.to_backend_mut(), res_col, &a, res_col, &a_big, a_col),
-        );
+        compare("vec_znx_big_add", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_add(cols, &mut res.to_backend_mut(), res_col, &b_big, res_col, &a_big, a_col)
+        });
+        compare("vec_znx_big_sub", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_sub(cols, &mut res.to_backend_mut(), res_col, &b_big, res_col, &a_big, a_col)
+        });
+        compare("vec_znx_big_sub_small_b", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_sub_small_b(cols, &mut res.to_backend_mut(), res_col, &a_big, res_col, &a, a_col)
+        });
+        compare("vec_znx_big_add_small", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_add_small(cols, &mut res.to_backend_mut(), res_col, &a_big, res_col, &a, a_col)
+        });
+        compare("vec_znx_big_sub_small_a", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_big_sub_small_a(cols, &mut res.to_backend_mut(), res_col, &a, res_col, &a_big, a_col)
+        });
         compare(
             "vec_znx_big_add_small_assign",
             EACH,
             fresh,
             host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_big_add_small_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_big_add_small_assign(&mut res.to_backend_mut(), res_col, &a, a_col),
+            |res, cols, res_col, a_col| module.vec_znx_big_add_small_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col),
         );
         compare(
             "vec_znx_big_sub_small_assign",
             EACH,
             fresh,
             host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_big_sub_small_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_big_sub_small_assign(&mut res.to_backend_mut(), res_col, &a, a_col),
+            |res, cols, res_col, a_col| module.vec_znx_big_sub_small_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col),
         );
         compare(
             "vec_znx_big_sub_small_negate_assign",
@@ -830,12 +980,14 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
             fresh,
             host,
             |res, cols, res_col, a_col| {
-                module.vec_znx_big_sub_small_negate_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col)
+                module.vec_znx_big_sub_small_negate_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col)
             },
-            |res, res_col, a_col| module.vec_znx_big_sub_small_negate_assign(&mut res.to_backend_mut(), res_col, &a, a_col),
         );
 
         for p in [1i64, 5, -3] {
+            compare("vec_znx_big_automorphism", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_big_automorphism(cols, p, &mut res.to_backend_mut(), res_col, &a_big, a_col)
+            });
             let scratch = || poisoned_arena::<BE>(module.vec_znx_big_automorphism_assign_tmp_bytes());
             compare(
                 "vec_znx_big_automorphism_assign",
@@ -844,11 +996,7 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
                 host,
                 |res, cols, res_col, _| {
                     let (mut res, mut scratch) = (res.to_backend_mut(), scratch());
-                    module.vec_znx_big_automorphism_columns_assign(cols, p, &mut res, res_col, &mut scratch.borrow())
-                },
-                |res, res_col, _| {
-                    let (mut res, mut scratch) = (res.to_backend_mut(), scratch());
-                    module.vec_znx_big_automorphism_assign(p, &mut res, res_col, &mut scratch.borrow())
+                    module.vec_znx_big_automorphism_assign(cols, p, &mut res, res_col, &mut scratch.borrow())
                 },
             );
         }
@@ -861,7 +1009,7 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
                 || small::<BE, Rg>(module, n, res_size, base2k, 4),
                 |res| BE::to_host_bytes(res.data()),
                 |res, cols, res_col, a_col| {
-                    module.vec_znx_big_normalize_columns(
+                    module.vec_znx_big_normalize(
                         cols,
                         &mut vec_znx_backend_mut::<BE, Rg>(res),
                         res_base2k,
@@ -872,20 +1020,6 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
                         base2k,
                         a_col,
                         &mut [],
-                        &mut scratch().borrow(),
-                    )
-                },
-                |res, res_col, a_col| {
-                    module.vec_znx_big_normalize(
-                        &mut vec_znx_backend_mut::<BE, Rg>(res),
-                        res_base2k,
-                        res_size * res_base2k - 1,
-                        res_offset,
-                        res_col,
-                        &a_big,
-                        base2k,
-                        a_col,
-                        None,
                         &mut scratch().borrow(),
                     )
                 },
@@ -905,7 +1039,7 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
                 [a_size + 1, 2, dropped],
                 || small::<BE, Rg>(module, n, res_size, base2k, 4),
                 |res, cols, res_col, a_col, taken| {
-                    module.vec_znx_big_normalize_columns(
+                    module.vec_znx_big_normalize(
                         cols,
                         &mut vec_znx_backend_mut::<BE, Rg>(res),
                         res_base2k,
@@ -921,6 +1055,7 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
                 },
                 |res, _, res_col, a_col, taken| {
                     module.vec_znx_big_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BE, Rg>(res),
                         res_base2k,
                         res_k,
@@ -929,7 +1064,7 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
                         &a_big,
                         base2k,
                         a_col,
-                        Some(taken),
+                        &mut [taken],
                         &mut scratch().borrow(),
                     )
                 },
@@ -938,7 +1073,7 @@ pub fn test_vec_znx_big_columns<BE: TestBackend<Rg> + HalVecZnxBigImpl<Rg> + Hal
     }
 }
 
-/// The column forms of the operations on transforms.
+/// The operations on transforms.
 pub fn test_vec_znx_dft_columns<
     BE: TestBackend<Rg> + HalVecZnxDftImpl<Rg> + HalVecZnxDftImpl + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
     Rg: Ring,
@@ -955,7 +1090,9 @@ pub fn test_vec_znx_dft_columns<
         + VecZnxIdftNormalize<BE, Rg>
         + VecZnxIdftNormalizeTmpBytes
         + VecZnxIdftNormalizeCarryTmpBytes
+        + VecZnxDftAdd<BE, Rg>
         + VecZnxDftAddAssign<BE, Rg>
+        + VecZnxDftSub<BE, Rg>
         + VecZnxDftSubAssign<BE, Rg>
         + VecZnxDftSubNegateAssign<BE, Rg>
         + VecZnxDftCopy<BE, Rg>
@@ -975,26 +1112,12 @@ pub fn test_vec_znx_dft_columns<
         let a = vec_znx_backend_ref::<BE, Rg>(&a);
 
         for (step, offset) in [(1usize, 0usize), (2, 1)] {
-            compare(
-                "vec_znx_dft_apply",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    module.vec_znx_dft_apply_columns(cols, step, offset, &mut res.to_backend_mut(), res_col, &a, a_col)
-                },
-                |res, res_col, a_col| module.vec_znx_dft_apply(step, offset, &mut res.to_backend_mut(), res_col, &a, a_col),
-            );
-            compare(
-                "vec_znx_dft_copy",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    module.vec_znx_dft_copy_columns(cols, step, offset, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
-                },
-                |res, res_col, a_col| module.vec_znx_dft_copy(step, offset, &mut res.to_backend_mut(), res_col, &a_dft, a_col),
-            );
+            compare("vec_znx_dft_apply", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_dft_apply(cols, step, offset, &mut res.to_backend_mut(), res_col, &a, a_col)
+            });
+            compare("vec_znx_dft_copy", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_dft_copy(cols, step, offset, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
+            });
         }
         // Forwards, backwards, by twos, and out of any order.
         for (res_col, a_col, order) in [
@@ -1010,7 +1133,7 @@ pub fn test_vec_znx_dft_columns<
                 let (mut have, mut want) = (fresh(), fresh());
                 module.vec_znx_dft_apply_columns_ordered(step, offset, &mut have.to_backend_mut(), res_col, &a, a_col, order);
                 for (c, &rank) in order.iter().enumerate() {
-                    module.vec_znx_dft_apply(step, offset, &mut want.to_backend_mut(), res_col + c, &a, a_col + rank);
+                    module.vec_znx_dft_apply(1, step, offset, &mut want.to_backend_mut(), res_col + c, &a, a_col + rank);
                 }
                 assert!(
                     host(&want) == host(&have),
@@ -1040,34 +1163,16 @@ pub fn test_vec_znx_dft_columns<
             |res| BE::to_host_bytes(DataView::data(res)),
             |res, cols, res_col, a_col| {
                 let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_idft_apply_tmp_bytes());
-                module.vec_znx_idft_apply_columns(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col, &mut scratch.borrow())
-            },
-            |res, res_col, a_col| {
-                let mut scratch: PoisonedArena<BE> = poisoned_arena(module.vec_znx_idft_apply_tmp_bytes());
-                module.vec_znx_idft_apply(&mut res.to_backend_mut(), res_col, &a_dft, a_col, &mut scratch.borrow())
+                module.vec_znx_idft_apply(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col, &mut scratch.borrow())
             },
         );
-        compare(
-            "vec_znx_dft_add_assign",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_dft_add_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_dft_add_assign(&mut res.to_backend_mut(), res_col, &a_dft, a_col),
-        );
-        compare(
-            "vec_znx_dft_sub_assign",
-            EACH,
-            fresh,
-            host,
-            |res, cols, res_col, a_col| {
-                module.vec_znx_dft_sub_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
-            },
-            |res, res_col, a_col| module.vec_znx_dft_sub_assign(&mut res.to_backend_mut(), res_col, &a_dft, a_col),
-        );
-        compare(
+        compare("vec_znx_dft_add_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_dft_add_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
+        });
+        compare("vec_znx_dft_sub_assign", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_dft_sub_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
+        });
+        compare_calls(
             "vec_znx_dft_sum_columns_sub_assign",
             SUM,
             fresh,
@@ -1075,7 +1180,7 @@ pub fn test_vec_znx_dft_columns<
             |res, cols, res_col, a_col| {
                 module.vec_znx_dft_sum_columns_sub_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
             },
-            |res, res_col, a_col| module.vec_znx_dft_sub_assign(&mut res.to_backend_mut(), res_col, &a_dft, a_col),
+            |res, res_col, a_col| module.vec_znx_dft_sub_assign(1, &mut res.to_backend_mut(), res_col, &a_dft, a_col),
         );
         compare_pairs(
             "vec_znx_dft_sub_pairs_assign",
@@ -1086,8 +1191,8 @@ pub fn test_vec_znx_dft_columns<
                 module.vec_znx_dft_sub_pairs_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
             },
             |res, res_col, i, j| {
-                module.vec_znx_dft_sub_assign(&mut res.to_backend_mut(), res_col, &a_dft, i);
-                module.vec_znx_dft_sub_assign(&mut res.to_backend_mut(), res_col, &a_dft, j);
+                module.vec_znx_dft_sub_assign(1, &mut res.to_backend_mut(), res_col, &a_dft, i);
+                module.vec_znx_dft_sub_assign(1, &mut res.to_backend_mut(), res_col, &a_dft, j);
             },
         );
         compare(
@@ -1096,18 +1201,26 @@ pub fn test_vec_znx_dft_columns<
             fresh,
             host,
             |res, cols, res_col, a_col| {
-                module.vec_znx_dft_sub_negate_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
+                module.vec_znx_dft_sub_negate_assign(cols, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
             },
-            |res, res_col, a_col| module.vec_znx_dft_sub_negate_assign(&mut res.to_backend_mut(), res_col, &a_dft, a_col),
         );
-        compare(
-            "vec_znx_dft_zero",
-            ASSIGN,
-            fresh,
-            host,
-            |res, cols, res_col, _| module.vec_znx_dft_zero_columns(cols, &mut res.to_backend_mut(), res_col),
-            |res, res_col, _| module.vec_znx_dft_zero(&mut res.to_backend_mut(), res_col),
-        );
+        // The first operand is read from `res_col`, the second from `a_col`.
+        let b_dft = dft::<BE, Rg>(module, n, a_size, base2k, 4);
+        let b_dft = b_dft.to_backend_ref();
+        compare("vec_znx_dft_add", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_dft_add(cols, &mut res.to_backend_mut(), res_col, &b_dft, res_col, &a_dft, a_col)
+        });
+        compare("vec_znx_dft_sub", EACH, fresh, host, |res, cols, res_col, a_col| {
+            module.vec_znx_dft_sub(cols, &mut res.to_backend_mut(), res_col, &b_dft, res_col, &a_dft, a_col)
+        });
+        for p in [1i64, 5, -3] {
+            compare("vec_znx_dft_automorphism", EACH, fresh, host, |res, cols, res_col, a_col| {
+                module.vec_znx_dft_automorphism(cols, p, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
+            });
+        }
+        compare("vec_znx_dft_zero", ASSIGN, fresh, host, |res, cols, res_col, _| {
+            module.vec_znx_dft_zero(cols, &mut res.to_backend_mut(), res_col)
+        });
 
         for p in [1i64, 5, -3] {
             let plan = module.vec_znx_dft_automorphism_plan(n, p);
@@ -1118,10 +1231,7 @@ pub fn test_vec_znx_dft_columns<
                 host,
                 |res, cols, res_col, a_col| {
                     let mut res = res.to_backend_mut();
-                    module.vec_znx_dft_automorphism_columns_with_plan(cols, &plan, &mut res, res_col, &a_dft, a_col)
-                },
-                |res, res_col, a_col| {
-                    module.vec_znx_dft_automorphism_with_plan(&plan, &mut res.to_backend_mut(), res_col, &a_dft, a_col)
+                    module.vec_znx_dft_automorphism_with_plan(cols, &plan, &mut res, res_col, &a_dft, a_col)
                 },
             );
             let scratch = || poisoned_arena::<BE>(module.vec_znx_dft_automorphism_add_with_plan_tmp_bytes(res_size, a_size));
@@ -1131,18 +1241,8 @@ pub fn test_vec_znx_dft_columns<
                 fresh,
                 host,
                 |res, cols, res_col, a_col| {
-                    module.vec_znx_dft_automorphism_columns_add_with_plan(
-                        cols,
-                        &plan,
-                        &mut res.to_backend_mut(),
-                        res_col,
-                        &a_dft,
-                        a_col,
-                        &mut scratch().borrow(),
-                    )
-                },
-                |res, res_col, a_col| {
                     module.vec_znx_dft_automorphism_add_with_plan(
+                        cols,
                         &plan,
                         &mut res.to_backend_mut(),
                         res_col,
@@ -1169,7 +1269,7 @@ pub fn test_vec_znx_dft_columns<
                 || small::<BE, Rg>(module, n, res_size, base2k, 4),
                 |res, cols, res_col, a_col, taken| {
                     let joined = joined.min(cols);
-                    module.vec_znx_idft_normalize_columns(
+                    module.vec_znx_idft_normalize(
                         cols,
                         &mut vec_znx_backend_mut::<BE, Rg>(res),
                         res_base2k,
@@ -1186,6 +1286,7 @@ pub fn test_vec_znx_dft_columns<
                 },
                 |res, c, res_col, a_col, taken| {
                     module.vec_znx_idft_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BE, Rg>(res),
                         res_base2k,
                         res_k,
@@ -1194,8 +1295,8 @@ pub fn test_vec_znx_dft_columns<
                         &mut operand().to_backend_mut(),
                         a_col,
                         base2k,
-                        (c < joined).then_some((&a, 1 + c)),
-                        Some(taken),
+                        (c < joined).then_some((&a, 1 + c..2 + c)),
+                        &mut [taken],
                         &mut scratch().borrow(),
                     )
                 },
@@ -1210,7 +1311,7 @@ pub fn test_vec_znx_dft_columns<
                 let joined = joined.min(cols);
                 let mut results = [(); 2].map(|_| small::<BE, Rg>(module, n, res_size, base2k, 4));
                 let mut operands = [(); 2].map(|_| dft::<BE, Rg>(module, n, a_size, base2k, 2));
-                module.vec_znx_idft_normalize_columns(
+                module.vec_znx_idft_normalize(
                     cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut results[0]),
                     res_base2k,
@@ -1226,6 +1327,7 @@ pub fn test_vec_znx_dft_columns<
                 );
                 for col in 0..cols {
                     module.vec_znx_idft_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<BE, Rg>(&mut results[1]),
                         res_base2k,
                         res_k,
@@ -1234,8 +1336,8 @@ pub fn test_vec_znx_dft_columns<
                         &mut operands[1].to_backend_mut(),
                         a_col + col,
                         base2k,
-                        (col < joined).then_some((&a, 1 + col)),
-                        None,
+                        (col < joined).then_some((&a, 1 + col..2 + col)),
+                        &mut [],
                         &mut scratch().borrow(),
                     );
                 }
@@ -1308,6 +1410,7 @@ pub fn test_vec_znx_dft_columns<
                                         (&mut cross, cross_col + crossed - 1)
                                     };
                                     module.vec_znx_idft_normalize(
+                                        1,
                                         &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
                                         res_base2k,
                                         res_k,
@@ -1317,7 +1420,7 @@ pub fn test_vec_znx_dft_columns<
                                         a_col,
                                         base2k,
                                         None,
-                                        taken.next(),
+                                        taken.next().as_mut_slice(),
                                         &mut scratch().borrow(),
                                     );
                                     c += 1;
@@ -1380,7 +1483,7 @@ pub fn test_vec_znx_dft_columns<
             let before = BE::to_host_bytes(res.data());
             let mut operand = dft::<BE, Rg>(module, n, a_size, base2k, 2);
             assert_refused(reason, || {
-                module.vec_znx_idft_normalize_columns(
+                module.vec_znx_idft_normalize(
                     cols,
                     &mut vec_znx_backend_mut::<BE, Rg>(&mut res),
                     base2k,
@@ -1403,13 +1506,14 @@ pub fn test_vec_znx_dft_columns<
     }
 }
 
-/// The column forms of the draws, over more columns than a launch takes seeds: the values, and the seeds they consume.
+/// The draws, over more columns than a launch takes seeds: the values, and the seeds they consume.
 pub fn test_sampling_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg> + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl, Rg: Ring>(
     params: &TestParams,
     module: &Module<BE>,
 ) where
     Module<BE>: VecZnxFillUniformSource<BE, Rg>
         + ScalarZnxFillDistribution<BE, Rg>
+        + VecZnxAddNoise<BE, Rg>
         + VecZnxBigAddNoise<BE, Rg>
         + VecZnxBigAlloc<BE>
         + VecZnxBigFromSmall<BE, Rg>,
@@ -1417,22 +1521,22 @@ pub fn test_sampling_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg> + HalVec
     const DRAWN: usize = 7;
     let (n, base2k, size) = (params.n, params.base2k, 3usize);
 
-    /// Compares `columns(res, cols, res_col, source)` with `single(res, col, source)` on each of its columns.
+    /// Compares `op(res, cols, res_col, source)` with `op` on each of its columns alone.
     #[track_caller]
     fn compare_draws<T>(
         name: &str,
+        refusal: &str,
         source: impl Fn() -> Source,
         fresh: impl Fn() -> T,
         host: impl Fn(&T) -> Vec<u8>,
-        columns: impl Fn(&mut T, usize, usize, &mut Source),
-        single: impl Fn(&mut T, usize, &mut Source),
+        op: impl Fn(&mut T, usize, usize, &mut Source),
     ) {
         for (cols, res_col) in [(DRAWN, 0), (5, 1), (4, 2), (2, 5), (1, 3), (0, DRAWN)] {
             let (mut have, mut want) = (fresh(), fresh());
             let (mut source_have, mut source_want) = (source(), source());
-            columns(&mut have, cols, res_col, &mut source_have);
+            op(&mut have, cols, res_col, &mut source_have);
             for col in res_col..res_col + cols {
-                single(&mut want, col, &mut source_want);
+                op(&mut want, 1, col, &mut source_want);
             }
             assert!(
                 host(&want) == host(&have),
@@ -1444,7 +1548,7 @@ pub fn test_sampling_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg> + HalVec
             );
         }
         let (mut res, mut used) = (fresh(), source());
-        assert_refused("operand column out of range", || columns(&mut res, 2, DRAWN - 1, &mut used));
+        assert_refused(refusal, || op(&mut res, 2, DRAWN - 1, &mut used));
         assert!(
             host(&fresh()) == host(&res) && source().new_private_seed().as_bytes() == used.new_private_seed().as_bytes(),
             "{name}: wrote or drew before refusing a column out of range"
@@ -1455,15 +1559,13 @@ pub fn test_sampling_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg> + HalVec
     for k in [size * base2k, 2 * base2k - 3] {
         compare_draws(
             "vec_znx_fill_uniform_source",
+            "uniform fill column exceeds destination allocation",
             source,
             || module.vec_znx_alloc::<Rg>(n, DRAWN, size),
             |res| BE::to_host_bytes(res.data()),
             |res, cols, res_col, source| {
                 let mut res = vec_znx_backend_mut::<BE, Rg>(res);
-                module.vec_znx_fill_uniform_source_columns(cols, base2k, k, &mut res, res_col, source)
-            },
-            |res, col, source| {
-                module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<BE, Rg>(res), col, source)
+                module.vec_znx_fill_uniform_source(cols, base2k, k, &mut res, res_col, source)
             },
         );
         for noise in [
@@ -1473,16 +1575,31 @@ pub fn test_sampling_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg> + HalVec
             Noise::Gaussian { sigma: 100.0 },
         ] {
             compare_draws(
+                "vec_znx_add_noise",
+                "noise column exceeds destination allocation",
+                source,
+                || module.vec_znx_alloc::<Rg>(n, DRAWN, size),
+                |res| BE::to_host_bytes(res.data()),
+                |res, cols, res_col, source| {
+                    module.vec_znx_add_noise(
+                        cols,
+                        base2k,
+                        k,
+                        &mut vec_znx_backend_mut::<BE, Rg>(res),
+                        res_col,
+                        noise,
+                        source,
+                    )
+                },
+            );
+            compare_draws(
                 "vec_znx_big_add_noise",
+                "noise column exceeds destination allocation",
                 source,
                 || big_columns::<BE, Rg>(module, n, DRAWN, size, base2k, 1),
                 |res| BE::to_host_bytes(DataView::data(res)),
                 |res, cols, res_col, source| {
-                    module.vec_znx_big_add_noise_columns(cols, base2k, k, &mut res.to_backend_mut(), res_col, noise, source)
-                },
-                |res, col, source| {
-                    let seed = source.new_private_seed();
-                    module.vec_znx_big_add_noise(base2k, k, &mut res.to_backend_mut(), col, noise, &seed)
+                    module.vec_znx_big_add_noise(cols, base2k, k, &mut res.to_backend_mut(), res_col, noise, source)
                 },
             );
         }
@@ -1497,22 +1614,19 @@ pub fn test_sampling_columns<BE: TestBackend<Rg> + HalScalarZnxImpl<Rg> + HalVec
     ] {
         compare_draws(
             "scalar_znx_fill_distribution",
+            "scalar_znx_fill_distribution: column out of range",
             source,
             || module.scalar_znx_alloc::<Rg>(n, DRAWN),
             |res| BE::to_host_bytes(res.data()),
             |res, cols, res_col, source| {
                 let mut res = scalar_znx_backend_mut::<BE, Rg>(res);
-                module.scalar_znx_fill_distribution_columns(cols, &mut res, res_col, dist, source)
-            },
-            |res, col, source| {
-                let seed = source.new_private_seed();
-                module.scalar_znx_fill_distribution(&mut scalar_znx_backend_mut::<BE, Rg>(res), col, dist, &seed)
+                module.scalar_znx_fill_distribution(cols, &mut res, res_col, dist, source)
             },
         );
     }
 }
 
-/// The column forms of the products by a scalar, and of its preparation and copy.
+/// The products by a scalar, its preparation and its copy.
 pub fn test_svp_columns<BE: TestBackend<Rg> + HalSvpImpl<Rg> + HalSvpImpl, Rg: Ring>(params: &TestParams, module: &Module<BE>)
 where
     Module<BE>: VecZnxBigAlloc<BE>
@@ -1523,6 +1637,8 @@ where
         + SvpPPolAlloc<BE>
         + SvpPPolPrepare<BE, Rg>
         + SvpPPolCopy<BE, Rg>
+        + SvpApplyDft<BE, Rg>
+        + SvpApplyDftTmpBytes
         + SvpApplyDftToDft<BE, Rg>
         + SvpApplyDftToDftAssign<BE, Rg>,
 {
@@ -1532,7 +1648,7 @@ where
         let a = scalar::<BE, Rg>(module, n, base2k, seed);
         let mut res: SvpPPolOwned<BE, Rg> = module.svp_ppol_alloc(n, COLS, PrepareHint::Reuse);
         for col in 0..COLS {
-            module.svp_ppol_prepare(&mut res.to_backend_mut(), col, &scalar_znx_backend_ref::<BE, Rg>(&a), col);
+            module.svp_ppol_prepare(1, &mut res.to_backend_mut(), col, &scalar_znx_backend_ref::<BE, Rg>(&a), col);
         }
         res
     };
@@ -1542,10 +1658,12 @@ where
         let mut res = module.vec_znx_dft_alloc(n, COLS, size);
         for col in 0..COLS {
             module.svp_apply_dft_to_dft(
+                1,
                 &mut res.to_backend_mut(),
                 col,
                 &a.to_backend_ref(),
                 col,
+                0,
                 &b.to_backend_ref(),
                 col,
             );
@@ -1560,8 +1678,7 @@ where
         EACH,
         || prepared(1),
         product,
-        |res, cols, res_col, a_col| module.svp_ppol_prepare_columns(cols, &mut res.to_backend_mut(), res_col, &a, a_col),
-        |res, res_col, a_col| module.svp_ppol_prepare(&mut res.to_backend_mut(), res_col, &a, a_col),
+        |res, cols, res_col, a_col| module.svp_ppol_prepare(cols, &mut res.to_backend_mut(), res_col, &a, a_col),
     );
 
     let a = prepared(3);
@@ -1571,8 +1688,7 @@ where
         EACH,
         || prepared(1),
         product,
-        |res, cols, res_col, a_col| module.svp_ppol_copy_columns(cols, &mut res.to_backend_mut(), res_col, &a, a_col),
-        |res, res_col, a_col| module.svp_ppol_copy(&mut res.to_backend_mut(), res_col, &a, a_col),
+        |res, cols, res_col, a_col| module.svp_ppol_copy(cols, &mut res.to_backend_mut(), res_col, &a, a_col),
     );
 
     for (res_size, b_size) in SIZES {
@@ -1588,24 +1704,30 @@ where
             |res, cols, res_col, col| {
                 module.svp_apply_dft_to_dft_pairs(cols, &mut res.to_backend_mut(), res_col, &a, col, &b, col)
             },
-            |res, res_col, i, j| module.svp_apply_dft_to_dft(&mut res.to_backend_mut(), res_col, &a, j, &b, i),
+            |res, res_col, i, j| module.svp_apply_dft_to_dft(1, &mut res.to_backend_mut(), res_col, &a, j, 0, &b, i),
         );
+        let b_small = small::<BE, Rg>(module, n, b_size, base2k, 2);
+        let b_small = vec_znx_backend_ref::<BE, Rg>(&b_small);
+        let scratch = || poisoned_arena::<BE>(module.svp_apply_dft_tmp_bytes(b_size));
+        compare("svp_apply_dft", EACH, fresh, host, |res, cols, res_col, b_col| {
+            module.svp_apply_dft(
+                cols,
+                &mut res.to_backend_mut(),
+                res_col,
+                &a,
+                res_col,
+                &b_small,
+                b_col,
+                &mut scratch().borrow(),
+            )
+        });
         // One scalar per column, read from `res_col`, then the scalar of column 1 for every column.
         for step in [1usize, 0] {
             let scalar = |res_col: usize| if step == 1 { res_col } else { 1 };
-            compare(
-                "svp_apply_dft_to_dft",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, b_col| {
-                    let mut res = res.to_backend_mut();
-                    module.svp_apply_dft_to_dft_columns(cols, &mut res, res_col, &a, scalar(res_col), step, &b, b_col)
-                },
-                |res, res_col, b_col| {
-                    module.svp_apply_dft_to_dft(&mut res.to_backend_mut(), res_col, &a, scalar(res_col), &b, b_col)
-                },
-            );
+            compare("svp_apply_dft_to_dft", EACH, fresh, host, |res, cols, res_col, b_col| {
+                let mut res = res.to_backend_mut();
+                module.svp_apply_dft_to_dft(cols, &mut res, res_col, &a, scalar(res_col), step, &b, b_col)
+            });
             compare(
                 "svp_apply_dft_to_dft_assign",
                 if step == 1 { EACH } else { ASSIGN },
@@ -1613,18 +1735,14 @@ where
                 host,
                 |res, cols, res_col, a_col| {
                     let a_col = if step == 1 { a_col } else { 1 };
-                    module.svp_apply_dft_to_dft_columns_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col, step)
-                },
-                |res, res_col, a_col| {
-                    let a_col = if step == 1 { a_col } else { 1 };
-                    module.svp_apply_dft_to_dft_assign(&mut res.to_backend_mut(), res_col, &a, a_col)
+                    module.svp_apply_dft_to_dft_assign(cols, &mut res.to_backend_mut(), res_col, &a, a_col, step)
                 },
             );
         }
     }
 }
 
-/// The column forms of the convolutions.
+/// The convolutions.
 pub fn test_convolution_columns<
     BE: TestBackend<Rg> + HalCnvImpl<Rg> + HalCnvImpl + HalVecZnxBigImpl<Rg> + HalVecZnxBigImpl,
     Rg: Ring,
@@ -1682,20 +1800,9 @@ pub fn test_convolution_columns<
                     let (mut res, mut scratch) = (res.to_backend_mut(), scratch());
                     let scratch = &mut scratch.borrow();
                     if add {
-                        module.cnv_by_const_apply_columns_add(
-                            cols, offset, &mut res, res_col, &a_small, a_col, &constant, 1, scratch,
-                        )
+                        module.cnv_by_const_apply_add(cols, offset, &mut res, res_col, &a_small, a_col, &constant, 1, scratch)
                     } else {
-                        module.cnv_by_const_apply_columns(cols, offset, &mut res, res_col, &a_small, a_col, &constant, 1, scratch)
-                    }
-                },
-                |res, res_col, a_col| {
-                    let (mut res, mut scratch) = (res.to_backend_mut(), scratch());
-                    let scratch = &mut scratch.borrow();
-                    if add {
-                        module.cnv_by_const_apply_add(offset, &mut res, res_col, &a_small, a_col, &constant, 1, scratch)
-                    } else {
-                        module.cnv_by_const_apply(offset, &mut res, res_col, &a_small, a_col, &constant, 1, scratch)
+                        module.cnv_by_const_apply(cols, offset, &mut res, res_col, &a_small, a_col, &constant, 1, scratch)
                     }
                 },
             );
@@ -1723,22 +1830,9 @@ pub fn test_convolution_columns<
                         let (mut res, mut scratch, b_col) = (res.to_backend_mut(), scratch(), b_first(res_col));
                         let scratch = &mut scratch.borrow();
                         if add {
-                            module.cnv_apply_dft_columns_add(
-                                cols, offset, &mut res, res_col, &a, a_col, &b, b_col, step, galois, scratch,
-                            )
+                            module.cnv_apply_dft_add(cols, offset, &mut res, res_col, &a, a_col, &b, b_col, step, galois, scratch)
                         } else {
-                            module.cnv_apply_dft_columns(
-                                cols, offset, &mut res, res_col, &a, a_col, &b, b_col, step, galois, scratch,
-                            )
-                        }
-                    },
-                    |res, res_col, a_col| {
-                        let (mut res, mut scratch, b_col) = (res.to_backend_mut(), scratch(), b_first(res_col));
-                        let scratch = &mut scratch.borrow();
-                        if add {
-                            module.cnv_apply_dft_add(offset, &mut res, res_col, &a, a_col, &b, b_col, galois, scratch)
-                        } else {
-                            module.cnv_apply_dft(offset, &mut res, res_col, &a, a_col, &b, b_col, galois, scratch)
+                            module.cnv_apply_dft(cols, offset, &mut res, res_col, &a, a_col, &b, b_col, step, galois, scratch)
                         }
                     },
                 );
@@ -1773,25 +1867,15 @@ pub fn test_convolution_columns<
         };
         let scratch = || poisoned_arena::<BE>(module.cnv_apply_dft_sum_tmp_bytes(offset, res_size, a_size, b_size));
         for count in 1..=3 {
-            compare(
-                "cnv_apply_dft_sum",
-                EACH,
-                fresh,
-                host,
-                |res, cols, res_col, a_col| {
-                    let (mut res, mut scratch, mut terms) = (res.to_backend_mut(), scratch(), terms(a_col));
-                    let terms = &mut terms[..count];
-                    module.cnv_apply_dft_sum_columns(cols, offset, &mut res, res_col, terms, &mut scratch.borrow());
-                    assert!(
-                        terms.iter().all(|term| term.a_col == a_col),
-                        "cnv_apply_dft_sum_columns: the terms are not restored"
-                    );
-                },
-                |res, res_col, a_col| {
-                    let (mut res, mut scratch) = (res.to_backend_mut(), scratch());
-                    module.cnv_apply_dft_sum(offset, &mut res, res_col, &terms(a_col)[..count], &mut scratch.borrow())
-                },
-            );
+            compare("cnv_apply_dft_sum", EACH, fresh, host, |res, cols, res_col, a_col| {
+                let (mut res, mut scratch, mut terms) = (res.to_backend_mut(), scratch(), terms(a_col));
+                let terms = &mut terms[..count];
+                module.cnv_apply_dft_sum(cols, offset, &mut res, res_col, terms, &mut scratch.borrow());
+                assert!(
+                    terms.iter().all(|term| term.a_col == a_col),
+                    "cnv_apply_dft_sum: the terms are not restored"
+                );
+            });
         }
     }
 }

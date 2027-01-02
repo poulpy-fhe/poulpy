@@ -61,6 +61,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
     let mut scalar_ref_backend = module_ref.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, Rg>::as_vec_znx_backend_mut(&mut scalar_ref_backend),
@@ -76,12 +77,14 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
 
     for j in 0..cols {
         module_ref.svp_ppol_prepare(
+            1,
             &mut svp_ref.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BR, Rg>(&scalar_ref_backend),
             j,
         );
         module_test.svp_ppol_prepare(
+            1,
             &mut svp_test.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BT, Rg>(&scalar_test_backend),
@@ -104,6 +107,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
 
             for j in 0..cols {
                 module_ref.svp_apply_dft(
+                    1,
                     &mut res_dft_ref.to_backend_mut(),
                     j,
                     &svp_ref.to_backend_ref(),
@@ -113,6 +117,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                     &mut scratch_svp_ref.arena(),
                 );
                 module_test.svp_apply_dft(
+                    1,
                     &mut res_dft_test.to_backend_mut(),
                     j,
                     &svp_test.to_backend_ref(),
@@ -132,6 +137,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
 
             for j in 0..cols {
                 module_ref.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     base2k,
                     res_size * base2k,
@@ -140,10 +146,11 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                     &res_big_ref.to_backend_ref(),
                     base2k,
                     j,
-                    None,
+                    &mut [],
                     &mut scratch_ref.arena(),
                 );
                 module_test.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     base2k,
                     res_size * base2k,
@@ -152,7 +159,7 @@ pub fn test_svp_apply_dft<BR: crate::test_suite::TestBackend<Rg>, BT: crate::tes
                     &res_big_test.to_backend_ref(),
                     base2k,
                     j,
-                    None,
+                    &mut [],
                     &mut scratch_test.arena(),
                 );
             }
@@ -205,6 +212,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
     let mut scalar_ref_backend = module_ref.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, Rg>::as_vec_znx_backend_mut(&mut scalar_ref_backend),
@@ -220,12 +228,14 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
 
     for j in 0..cols {
         module_ref.svp_ppol_prepare(
+            1,
             &mut svp_ref.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BR, Rg>(&scalar_ref_backend),
             j,
         );
         module_test.svp_ppol_prepare(
+            1,
             &mut svp_test.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BT, Rg>(&scalar_test_backend),
@@ -238,8 +248,15 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
     let mut svp_ref_copy: SvpPPolOwned<BR, Rg> = module_ref.svp_ppol_alloc(params.n, cols, PrepareHint::Reuse);
     let mut svp_test_copy: SvpPPolOwned<BT, Rg> = module_test.svp_ppol_alloc(params.n, cols, PrepareHint::Reuse);
     for j in 0..cols {
-        module_ref.svp_ppol_copy(&mut svp_ref_copy.to_backend_mut(), cols - 1 - j, &svp_ref.to_backend_ref(), j);
+        module_ref.svp_ppol_copy(
+            1,
+            &mut svp_ref_copy.to_backend_mut(),
+            cols - 1 - j,
+            &svp_ref.to_backend_ref(),
+            j,
+        );
         module_test.svp_ppol_copy(
+            1,
             &mut svp_test_copy.to_backend_mut(),
             cols - 1 - j,
             &svp_test.to_backend_ref(),
@@ -254,7 +271,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
         let hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            module_test.svp_ppol_copy(&mut other_hint.to_backend_mut(), 0, &svp_test.to_backend_ref(), 0);
+            module_test.svp_ppol_copy(1, &mut other_hint.to_backend_mut(), 0, &svp_test.to_backend_ref(), 0);
         }));
         std::panic::set_hook(hook);
         assert!(caught.is_err(), "svp_ppol_copy accepted a mismatched PrepareHint");
@@ -272,6 +289,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
         for j in 0..cols {
             module_ref.vec_znx_dft_apply(
                 1,
+                1,
                 0,
                 &mut a_dft_ref.to_backend_mut(),
                 j,
@@ -279,6 +297,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                 j,
             );
             module_test.vec_znx_dft_apply(
+                1,
                 1,
                 0,
                 &mut a_dft_test.to_backend_mut(),
@@ -294,18 +313,22 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
 
             for j in 0..cols {
                 module_ref.svp_apply_dft_to_dft(
+                    1,
                     &mut res_dft_ref.to_backend_mut(),
                     j,
                     &svp_ref_copy.to_backend_ref(),
                     cols - 1 - j,
+                    0,
                     &a_dft_ref.to_backend_ref(),
                     j,
                 );
                 module_test.svp_apply_dft_to_dft(
+                    1,
                     &mut res_dft_test.to_backend_mut(),
                     j,
                     &svp_test_copy.to_backend_ref(),
                     cols - 1 - j,
+                    0,
                     &a_dft_test.to_backend_ref(),
                     j,
                 );
@@ -320,6 +343,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
 
             for j in 0..cols {
                 module_ref.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                     base2k,
                     res_size * base2k,
@@ -328,10 +352,11 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     &res_big_ref.to_backend_ref(),
                     base2k,
                     j,
-                    None,
+                    &mut [],
                     &mut scratch_ref.arena(),
                 );
                 module_test.vec_znx_big_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                     base2k,
                     res_size * base2k,
@@ -340,7 +365,7 @@ pub fn test_svp_apply_dft_to_dft<BR: crate::test_suite::TestBackend<Rg>, BT: cra
                     &res_big_test.to_backend_ref(),
                     base2k,
                     j,
-                    None,
+                    &mut [],
                     &mut scratch_test.arena(),
                 );
             }
@@ -395,6 +420,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
     let mut scalar_ref_backend = module_ref.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_ref.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BR, Rg>::as_vec_znx_backend_mut(&mut scalar_ref_backend),
@@ -410,12 +436,14 @@ pub fn test_svp_apply_dft_to_dft_assign<
 
     for j in 0..cols {
         module_ref.svp_ppol_prepare(
+            1,
             &mut svp_ref.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BR, Rg>(&scalar_ref_backend),
             j,
         );
         module_test.svp_ppol_prepare(
+            1,
             &mut svp_test.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BT, Rg>(&scalar_test_backend),
@@ -435,6 +463,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
         for j in 0..cols {
             module_ref.vec_znx_dft_apply(
                 1,
+                1,
                 0,
                 &mut res_dft_ref.to_backend_mut(),
                 j,
@@ -442,6 +471,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
                 j,
             );
             module_test.vec_znx_dft_apply(
+                1,
                 1,
                 0,
                 &mut res_dft_test.to_backend_mut(),
@@ -452,8 +482,8 @@ pub fn test_svp_apply_dft_to_dft_assign<
         }
 
         for j in 0..cols {
-            module_ref.svp_apply_dft_to_dft_assign(&mut res_dft_ref.to_backend_mut(), j, &svp_ref.to_backend_ref(), j);
-            module_test.svp_apply_dft_to_dft_assign(&mut res_dft_test.to_backend_mut(), j, &svp_test.to_backend_ref(), j);
+            module_ref.svp_apply_dft_to_dft_assign(1, &mut res_dft_ref.to_backend_mut(), j, &svp_ref.to_backend_ref(), j, 0);
+            module_test.svp_apply_dft_to_dft_assign(1, &mut res_dft_test.to_backend_mut(), j, &svp_test.to_backend_ref(), j, 0);
         }
 
         let res_big_ref = idft_into_alloc(module_ref, &res_dft_ref);
@@ -465,6 +495,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
 
         for j in 0..cols {
             module_ref.vec_znx_big_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BR, Rg>(&mut res_ref_backend),
                 base2k,
                 res_size * base2k,
@@ -473,10 +504,11 @@ pub fn test_svp_apply_dft_to_dft_assign<
                 &res_big_ref.to_backend_ref(),
                 base2k,
                 j,
-                None,
+                &mut [],
                 &mut scratch_ref.arena(),
             );
             module_test.vec_znx_big_normalize(
+                1,
                 &mut vec_znx_backend_mut::<BT, Rg>(&mut res_test_backend),
                 base2k,
                 res_size * base2k,
@@ -485,7 +517,7 @@ pub fn test_svp_apply_dft_to_dft_assign<
                 &res_big_test.to_backend_ref(),
                 base2k,
                 j,
-                None,
+                &mut [],
                 &mut scratch_test.arena(),
             );
         }

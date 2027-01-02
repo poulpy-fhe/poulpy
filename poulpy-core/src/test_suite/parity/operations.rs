@@ -2123,6 +2123,7 @@ fn test_glwe_mul_prepared_plain_sum_case<BR, BT, Rg: Ring>(
     }
     let mut rotated = module_ref.glwe_plaintext_alloc_from_infos(infos);
     module_ref.vec_znx_automorphism(
+        1,
         5,
         &mut vec_znx_backend_mut::<BR, Rg>(&mut rotated.data),
         0,
@@ -2416,6 +2417,7 @@ fn plain_sum_dft<BE, R, AP, BP, Rg: Ring>(
     let mut scratch = poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(res.size(), acc.size()));
     for col in 0..cols {
         module.vec_znx_idft_normalize(
+            1,
             &mut res.to_backend_mut().data,
             res_base2k,
             res_k,
@@ -2425,7 +2427,7 @@ fn plain_sum_dft<BE, R, AP, BP, Rg: Ring>(
             col,
             base2k.as_usize(),
             None,
-            None,
+            &mut [],
             &mut scratch.borrow(),
         );
     }

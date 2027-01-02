@@ -87,6 +87,7 @@ where
 
     let mut pt: GLWEPlaintext<AlignedBuf, i64> = module.glwe_plaintext_alloc_from_infos(&layout);
     module.vec_znx_fill_uniform_source(
+        1,
         BASE2K.as_usize(),
         K.as_usize(),
         &mut vec_znx_backend_mut::<BE, Standard>(pt.data_mut()),

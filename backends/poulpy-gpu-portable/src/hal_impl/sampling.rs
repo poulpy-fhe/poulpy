@@ -198,7 +198,7 @@ fn for_each_group(cols: usize, col: usize, source: &mut Source, mut draw: impl F
     }
 }
 
-/// The body of `scalar_znx_fill_distribution_columns`.
+/// The body of `scalar_znx_fill_distribution`, every column from its own seed.
 pub(super) fn fill_distribution_columns<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
     cols: usize,
@@ -207,7 +207,6 @@ pub(super) fn fill_distribution_columns<RT: GpuRuntime, R: Ring>(
     dist: Distribution,
     source: &mut Source,
 ) {
-    dist.check_fill(res, res_col);
     for_each_group(cols, res_col, source, |col, count, keys| {
         if let Some(columns) = scalar_column_range(res, col, count) {
             fill_distribution(module, &columns, dist, keys);
@@ -215,7 +214,27 @@ pub(super) fn fill_distribution_columns<RT: GpuRuntime, R: Ring>(
     });
 }
 
-/// The body of `vec_znx_big_add_noise_columns`.
+/// The body of `vec_znx_add_noise`, every column from its own seed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_noise_columns<RT: GpuRuntime, R: Ring>(
+    module: &Module<NTT4x30Gpu<RT>>,
+    cols: usize,
+    base2k: usize,
+    k: usize,
+    res: &mut VecZnxBackendMut<'_, NTT4x30Gpu<RT>, R>,
+    res_col: usize,
+    noise: Noise,
+    source: &mut Source,
+) {
+    let place = noise_placement(base2k, k);
+    for_each_group(cols, res_col, source, |col, count, keys| {
+        if let Some(columns) = column_range(res, col, count) {
+            add_noise(module, &columns, &place, noise, keys);
+        }
+    });
+}
+
+/// The body of `vec_znx_big_add_noise`, every column from its own seed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn big_add_noise_columns<RT: GpuRuntime, R: Ring>(
     module: &Module<NTT4x30Gpu<RT>>,
@@ -227,7 +246,6 @@ pub(super) fn big_add_noise_columns<RT: GpuRuntime, R: Ring>(
     noise: Noise,
     source: &mut Source,
 ) {
-    noise.check_add(module.n(), base2k, k, res, res_col);
     let place = noise_placement(base2k, k);
     for_each_group(cols, res_col, source, |col, count, keys| {
         if let Some(columns) = big_column_range(res, col, count) {
@@ -236,7 +254,7 @@ pub(super) fn big_add_noise_columns<RT: GpuRuntime, R: Ring>(
     });
 }
 
-/// The body of `vec_znx_fill_uniform_source_columns`.
+/// The body of `vec_znx_fill_uniform_source`, every column from its own seed.
 pub(super) fn fill_uniform_columns<RT: GpuRuntime, R: Ring>(
     cols: usize,
     base2k: usize,
@@ -278,7 +296,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         dist: Distribution,
         seed: &PrivateSeed,
     ) {
-        dist.check_fill(res, res_col);
+        dist.check_fill(1, res, res_col);
         if let Some(column) = scalar_column_range(res, res_col, 1) {
             fill_distribution(module, &column, dist, &KeyWords::one(seed));
         }
@@ -293,7 +311,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        noise.check_add(module.n(), base2k, k, res, res_col);
+        noise.check_add(module.n(), 1, base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
         if let Some(res) = column_range(res, res_col, 1) {
             add_noise(module, &res, &place, noise, &KeyWords::one(seed));
@@ -309,7 +327,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> HalSamplingImpl<ChaCha8, R> for NTT4x30Gpu<
         noise: Noise,
         seed: &PrivateSeed,
     ) {
-        noise.check_add(module.n(), base2k, k, res, res_col);
+        noise.check_add(module.n(), 1, base2k, k, res, res_col);
         let place = noise_placement(base2k, k);
         if let Some(res) = big_column_range(res, res_col, 1) {
             add_noise(module, &res, &place, noise, &KeyWords::one(seed));

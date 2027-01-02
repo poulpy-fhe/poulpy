@@ -49,8 +49,8 @@ where
     let mut ct_ref = GLWEToBackendMut::to_backend_mut(ct);
     let pt_ref = GLWEToBackendRef::to_backend_ref(pt);
     match shift {
-        PlaintextShift::Rsh(k) => module.vec_znx_rsh_add(base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
-        PlaintextShift::Lsh(k) => module.vec_znx_lsh_add(base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
+        PlaintextShift::Rsh(k) => module.vec_znx_rsh_add(1, base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
+        PlaintextShift::Lsh(k) => module.vec_znx_lsh_add(1, base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
     }
     Ok(())
 }
@@ -76,8 +76,8 @@ where
     let mut ct_ref = GLWEToBackendMut::to_backend_mut(ct);
     let pt_ref = GLWEToBackendRef::to_backend_ref(pt);
     match shift {
-        PlaintextShift::Rsh(k) => module.vec_znx_rsh_sub(base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
-        PlaintextShift::Lsh(k) => module.vec_znx_lsh_sub(base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
+        PlaintextShift::Rsh(k) => module.vec_znx_rsh_sub(1, base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
+        PlaintextShift::Lsh(k) => module.vec_znx_lsh_sub(1, base2k, k, ct_ref.data_mut(), 0, pt_ref.data(), 0, scratch),
     }
     Ok(())
 }

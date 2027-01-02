@@ -19,13 +19,14 @@ pub(crate) use normalize::center;
 #[cfg(feature = "enable-bin-fhe")]
 pub(crate) use normalize::normalize_grid;
 pub(crate) use normalize::{
-    Addend, CarryColumns, First, KERNEL_RADIX, TENSOR_COLUMNS, Taken, check_normalize, normalize, normalize_columns,
-    normalize_columns_taking, normalize_residues, normalize_residues_columns, normalize_taking, normalize_tensor,
+    Addend, CarryColumns, First, KERNEL_RADIX, Store, TENSOR_COLUMNS, Taken, check_normalize, normalize, normalize_columns,
+    normalize_columns_as, normalize_columns_taking, normalize_residues, normalize_residues_columns, normalize_taking,
+    normalize_tensor,
 };
 #[cfg_attr(not(feature = "enable-core"), allow(unused_imports))]
 pub(crate) use normalize::{ConstTerm, normalize_products};
 #[cfg(feature = "enable-core")]
-pub(crate) use normalize::{Grid, Store, normalize_columns_as, normalize_residues_grid};
+pub(crate) use normalize::{Grid, normalize_residues_grid};
 #[cfg(feature = "enable-ckks")]
 pub(crate) use normalize::{add_word, shift_right};
 #[cfg(feature = "enable-core")]

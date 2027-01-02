@@ -76,7 +76,7 @@ where
     {
         let mut sk_backend = sk.to_backend_mut();
         let mut sk_vec = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(&mut sk_backend.data);
-        BE::vec_znx_zero_columns(module, rank, &mut sk_vec, 0);
+        BE::vec_znx_zero(module, rank, &mut sk_vec, 0);
     }
     *sk.dist_mut() = Distribution::ZERO;
 }
@@ -141,7 +141,7 @@ where
     {
         let mut sk_backend = sk.to_backend_mut();
         let mut sk_vec = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(&mut sk_backend.data);
-        BE::vec_znx_zero(module, &mut sk_vec, 0);
+        BE::vec_znx_zero(module, 1, &mut sk_vec, 0);
     }
     *sk.dist_mut() = Distribution::ZERO;
 }
@@ -155,7 +155,7 @@ where
     let rank: usize = sk.rank().into();
     {
         let mut sk_backend = sk.to_backend_mut();
-        BE::scalar_znx_fill_distribution_columns(module, rank, &mut sk_backend.data, 0, dist, source);
+        BE::scalar_znx_fill_distribution(module, rank, &mut sk_backend.data, 0, dist, source);
     }
     *sk.dist_mut() = dist;
 }
@@ -168,7 +168,7 @@ where
 {
     {
         let mut sk_backend = sk.to_backend_mut();
-        BE::scalar_znx_fill_distribution(module, &mut sk_backend.data, 0, dist, &source.new_private_seed());
+        BE::scalar_znx_fill_distribution(module, 1, &mut sk_backend.data, 0, dist, source);
     }
     *sk.dist_mut() = dist;
 }

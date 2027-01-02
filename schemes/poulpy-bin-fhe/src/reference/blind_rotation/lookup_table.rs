@@ -110,7 +110,15 @@ where
         let mut a_data = VecZnxToBackendMut::<BE>::to_backend_mut(a.data_mut());
         #[cfg(feature = "capture")]
         BE::declare_encoded(module, EncodedRole::Constant, res.base2k.into(), &mut a_data, 0);
-        module.vec_znx_normalize_assign(res.base2k.into(), res.k.as_usize(), 0, &mut a_data, 0, &mut scratch.borrow());
+        module.vec_znx_normalize_assign(
+            1,
+            res.base2k.into(),
+            res.k.as_usize(),
+            0,
+            &mut a_data,
+            0,
+            &mut scratch.borrow(),
+        );
     }
 
     res.rotate(module, -(drift as i64));
@@ -143,12 +151,12 @@ where
 
     (0..extension_factor - k_lo).for_each(|i| {
         let mut data = VecZnxToBackendMut::<BE>::to_backend_mut(res.data[i].data_mut());
-        module.vec_znx_rotate_assign(k_hi as i64, &mut data, 0, &mut scratch.borrow());
+        module.vec_znx_rotate_assign(1, k_hi as i64, &mut data, 0, &mut scratch.borrow());
     });
 
     (extension_factor - k_lo..extension_factor).for_each(|i| {
         let mut data = VecZnxToBackendMut::<BE>::to_backend_mut(res.data[i].data_mut());
-        module.vec_znx_rotate_assign(k_hi as i64 + 1, &mut data, 0, &mut scratch.borrow());
+        module.vec_znx_rotate_assign(1, k_hi as i64 + 1, &mut data, 0, &mut scratch.borrow());
     });
 
     res.data.rotate_right(k_lo);

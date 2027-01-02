@@ -898,21 +898,15 @@ mod tests {
                 let mut small = fft.vec_znx_alloc(64, 1, size);
                 let mut wide = ntt.vec_znx_big_alloc::<Standard>(64, 1, size);
                 fft.vec_znx_add_noise(
+                    1,
                     base2k,
                     k,
                     &mut poulpy_hal::test_suite::vec_znx_backend_mut::<FFT64Portable, Standard>(&mut small),
                     0,
                     noise,
-                    &ntt.source([17; 32]).new_private_seed(),
+                    &mut ntt.source([17; 32]),
                 );
-                ntt.vec_znx_big_add_noise(
-                    base2k,
-                    k,
-                    &mut wide.to_backend_mut(),
-                    0,
-                    noise,
-                    &ntt.source([17; 32]).new_private_seed(),
-                );
+                ntt.vec_znx_big_add_noise(1, base2k, k, &mut wide.to_backend_mut(), 0, noise, &mut ntt.source([17; 32]));
                 for limb in 0..size {
                     for index in 0..64 {
                         assert_eq!(small.at(0, limb)[index] as i128, wide.at(0, limb)[index]);

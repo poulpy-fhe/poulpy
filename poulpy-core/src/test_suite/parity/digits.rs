@@ -74,6 +74,7 @@ where
     for col in 0..cols_in {
         module.vec_znx_dft_apply(
             1,
+            1,
             0,
             &mut input_dft.to_backend_mut(),
             col,
@@ -106,6 +107,7 @@ where
     let mut output = module.vec_znx_alloc(a.n(), cols_out, size);
     for col in 0..cols_out {
         module.vec_znx_idft_normalize(
+            1,
             &mut <VecZnx<BE::OwnedBuf, i64, Rg> as VecZnxToBackendMut<BE, Rg>>::to_backend_mut(&mut output),
             base2k,
             size * base2k,
@@ -115,7 +117,7 @@ where
             col,
             base2k,
             None,
-            None,
+            &mut [],
             &mut poisoned_scratch::<BE>(module.vec_znx_idft_normalize_tmp_bytes(size, size)).arena(),
         );
     }
@@ -154,7 +156,7 @@ pub fn test_gglwe_product_digits_strided_parity<BR, BT, Rg: Ring>(
                 for col in 0..cols_in {
                     let mut view = MatZnxAtBackendMut::<BR, Rg>::at_backend_mut(&mut matrix, row, col);
                     for out in 0..cols_out {
-                        r.vec_znx_fill_uniform_source(base2k, size * base2k, &mut view, out, &mut source);
+                        r.vec_znx_fill_uniform_source(1, base2k, size * base2k, &mut view, out, &mut source);
                     }
                 }
             }

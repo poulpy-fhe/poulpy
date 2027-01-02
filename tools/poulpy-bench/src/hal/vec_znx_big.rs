@@ -37,9 +37,7 @@ where
         let a = a.to_backend_ref();
         let b = b.to_backend_ref();
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_add(&mut c, i, &a, i, &b, i);
-        }
+        module.vec_znx_big_add(sweep.cols, &mut c, 0, &a, 0, &b, 0);
         module.synchronize();
         black_box(());
     });
@@ -61,9 +59,7 @@ pub fn runner_vec_znx_big_add_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
     bencher.iter(|| {
         let a = a.to_backend_ref();
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_add_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_big_add_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -88,9 +84,7 @@ pub fn runner_vec_znx_big_add_small<B: Backend<ZnxWord = i64>, M: Measurement>(
         let a = a.to_backend_ref();
         let b = vec_znx_backend_ref::<B, Standard>(&b);
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_add_small(&mut c, i, &a, i, &b, i);
-        }
+        module.vec_znx_big_add_small(sweep.cols, &mut c, 0, &a, 0, &b, 0);
         module.synchronize();
         black_box(());
     });
@@ -113,9 +107,7 @@ pub fn runner_vec_znx_big_add_small_assign<B: Backend<ZnxWord = i64>, M: Measure
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_add_small_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_big_add_small_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -137,9 +129,7 @@ pub fn runner_vec_znx_big_automorphism<B: Backend<ZnxWord = i64>, M: Measurement
     bencher.iter(|| {
         let a = a.to_backend_ref();
         let mut res = res.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_automorphism(-7, &mut res, i, &a, i);
-        }
+        module.vec_znx_big_automorphism(sweep.cols, -7, &mut res, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -166,9 +156,7 @@ pub fn runner_vec_znx_big_automorphism_assign<B: Backend<ZnxWord = i64>, M: Meas
 
     bencher.iter(|| {
         let mut res = res.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_automorphism_assign(-7, &mut res, i, &mut scratch.borrow());
-        }
+        module.vec_znx_big_automorphism_assign(sweep.cols, -7, &mut res, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });
@@ -188,9 +176,7 @@ where
     bencher.iter(|| {
         let a = a.to_backend_ref();
         let mut b = b.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_negate(&mut b, i, &a, i);
-        }
+        module.vec_znx_big_negate(sweep.cols, &mut b, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -210,9 +196,7 @@ pub fn runner_vec_znx_big_negate_assign<B: Backend<ZnxWord = i64>, M: Measuremen
 
     bencher.iter(|| {
         let mut a = a.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_negate_assign(&mut a, i);
-        }
+        module.vec_znx_big_negate_assign(sweep.cols, &mut a, 0);
         module.synchronize();
         black_box(());
     });
@@ -259,20 +243,19 @@ pub fn runner_vec_znx_big_normalize_sweep<B: Backend<ZnxWord = i64>, M: Measurem
     bencher.iter(|| {
         let a = a.to_backend_ref();
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_big_normalize(
-                &mut res,
-                params.res_base2k,
-                sweep.size * params.res_base2k - params.drop_bits,
-                params.res_offset,
-                i,
-                &a,
-                params.a_base2k,
-                i,
-                None,
-                &mut scratch.borrow(),
-            );
-        }
+        module.vec_znx_big_normalize(
+            sweep.cols,
+            &mut res,
+            params.res_base2k,
+            sweep.size * params.res_base2k - params.drop_bits,
+            params.res_offset,
+            0,
+            &a,
+            params.a_base2k,
+            0,
+            &mut [],
+            &mut scratch.borrow(),
+        );
         module.synchronize();
         black_box(());
     });
@@ -298,34 +281,32 @@ pub fn runner_vec_znx_big_normalize_add_assign<B: Backend<ZnxWord = i64>, M: Mea
     let a: VecZnxBigOwned<B> = random_normalization_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let res = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let mut res = upload_host_vec_znx::<B>(&res);
-    let tmp = random_host_vec_znx(module.n(), 1, sweep.size, &mut source);
+    let tmp = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let mut tmp = upload_host_vec_znx::<B>(&tmp);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_big_normalize_tmp_bytes());
 
     bencher.iter(|| {
-        for i in 0..sweep.cols {
-            let a = a.to_backend_ref();
-            {
-                let mut tmp_ref = vec_znx_backend_mut::<B, Standard>(&mut tmp);
-                module.vec_znx_big_normalize(
-                    &mut tmp_ref,
-                    base2k,
-                    sweep.size * base2k,
-                    0,
-                    0,
-                    &a,
-                    base2k,
-                    i,
-                    None,
-                    &mut scratch.borrow(),
-                );
-            }
-
-            let tmp_ref = vec_znx_backend_ref::<B, Standard>(&tmp);
-            let mut res_ref = vec_znx_backend_mut::<B, Standard>(&mut res);
-            module.vec_znx_add_assign(&mut res_ref, i, &tmp_ref, 0);
-        }
+        module.vec_znx_big_normalize(
+            sweep.cols,
+            &mut vec_znx_backend_mut::<B, Standard>(&mut tmp),
+            base2k,
+            sweep.size * base2k,
+            0,
+            0,
+            &a.to_backend_ref(),
+            base2k,
+            0,
+            &mut [],
+            &mut scratch.borrow(),
+        );
+        module.vec_znx_add_assign(
+            sweep.cols,
+            &mut vec_znx_backend_mut::<B, Standard>(&mut res),
+            0,
+            &vec_znx_backend_ref::<B, Standard>(&tmp),
+            0,
+        );
         module.synchronize();
         black_box(());
     });
@@ -351,34 +332,32 @@ pub fn runner_vec_znx_big_normalize_sub_assign<B: Backend<ZnxWord = i64>, M: Mea
     let a: VecZnxBigOwned<B> = random_normalization_vec_znx_big::<B>(module.n(), sweep.cols, sweep.size, &mut source);
     let res = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let mut res = upload_host_vec_znx::<B>(&res);
-    let tmp = random_host_vec_znx(module.n(), 1, sweep.size, &mut source);
+    let tmp = random_host_vec_znx(module.n(), sweep.cols, sweep.size, &mut source);
     let mut tmp = upload_host_vec_znx::<B>(&tmp);
 
     let mut scratch: ScratchOwned<B> = ScratchOwned::alloc(module.vec_znx_big_normalize_tmp_bytes());
 
     bencher.iter(|| {
-        for i in 0..sweep.cols {
-            let a = a.to_backend_ref();
-            {
-                let mut tmp_ref = vec_znx_backend_mut::<B, Standard>(&mut tmp);
-                module.vec_znx_big_normalize(
-                    &mut tmp_ref,
-                    base2k,
-                    sweep.size * base2k,
-                    0,
-                    0,
-                    &a,
-                    base2k,
-                    i,
-                    None,
-                    &mut scratch.borrow(),
-                );
-            }
-
-            let tmp_ref = vec_znx_backend_ref::<B, Standard>(&tmp);
-            let mut res_ref = vec_znx_backend_mut::<B, Standard>(&mut res);
-            module.vec_znx_sub_assign(&mut res_ref, i, &tmp_ref, 0);
-        }
+        module.vec_znx_big_normalize(
+            sweep.cols,
+            &mut vec_znx_backend_mut::<B, Standard>(&mut tmp),
+            base2k,
+            sweep.size * base2k,
+            0,
+            0,
+            &a.to_backend_ref(),
+            base2k,
+            0,
+            &mut [],
+            &mut scratch.borrow(),
+        );
+        module.vec_znx_sub_assign(
+            sweep.cols,
+            &mut vec_znx_backend_mut::<B, Standard>(&mut res),
+            0,
+            &vec_znx_backend_ref::<B, Standard>(&tmp),
+            0,
+        );
         module.synchronize();
         black_box(());
     });
@@ -400,9 +379,7 @@ where
         let a = a.to_backend_ref();
         let b = b.to_backend_ref();
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_sub(&mut c, i, &a, i, &b, i);
-        }
+        module.vec_znx_big_sub(sweep.cols, &mut c, 0, &a, 0, &b, 0);
         module.synchronize();
         black_box(());
     });
@@ -424,9 +401,7 @@ pub fn runner_vec_znx_big_sub_assign<B: Backend<ZnxWord = i64>, M: Measurement>(
     bencher.iter(|| {
         let a = a.to_backend_ref();
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_sub_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_big_sub_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -448,9 +423,7 @@ pub fn runner_vec_znx_big_sub_negate_assign<B: Backend<ZnxWord = i64>, M: Measur
     bencher.iter(|| {
         let a = a.to_backend_ref();
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_sub_negate_assign(&mut c, i, &a, i);
-        }
+        module.vec_znx_big_sub_negate_assign(sweep.cols, &mut c, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -475,9 +448,7 @@ pub fn runner_vec_znx_big_sub_small_a<B: Backend<ZnxWord = i64>, M: Measurement>
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let b = b.to_backend_ref();
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_sub_small_a(&mut c, i, &a, i, &b, i);
-        }
+        module.vec_znx_big_sub_small_a(sweep.cols, &mut c, 0, &a, 0, &b, 0);
         module.synchronize();
         black_box(());
     });
@@ -502,9 +473,7 @@ pub fn runner_vec_znx_big_sub_small_b<B: Backend<ZnxWord = i64>, M: Measurement>
         let a = a.to_backend_ref();
         let b = vec_znx_backend_ref::<B, Standard>(&b);
         let mut c = c.to_backend_mut();
-        for i in 0..sweep.cols {
-            module.vec_znx_big_sub_small_b(&mut c, i, &a, i, &b, i);
-        }
+        module.vec_znx_big_sub_small_b(sweep.cols, &mut c, 0, &a, 0, &b, 0);
         module.synchronize();
         black_box(());
     });

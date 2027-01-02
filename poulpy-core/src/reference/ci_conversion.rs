@@ -96,7 +96,7 @@ where
     assert!(res.n().as_usize() <= module.n());
     assert_eq!(res.rank(), a.rank());
     assert_eq!(res.base2k(), a.base2k());
-    module.vec_znx_ci_embed_columns(res.rank().as_usize() + 1, &mut res.data, 0, &a.data, 0);
+    module.vec_znx_ci_embed(res.rank().as_usize() + 1, &mut res.data, 0, &a.data, 0);
 }
 
 pub fn glwe_ci_trace_tmp_bytes_reference<BE, M, R, A>(module: &M, res_infos: &R, a_infos: &A) -> usize
@@ -106,11 +106,11 @@ where
     R: GLWEInfos,
     A: GLWEInfos,
 {
-    BE::vec_znx_bytes_of(res_infos.n().as_usize(), 1, a_infos.size()) + module.vec_znx_normalize_tmp_bytes()
+    let cols = res_infos.rank().as_usize() + 1;
+    BE::vec_znx_bytes_of(res_infos.n().as_usize(), cols, a_infos.size()) + module.vec_znx_normalize_tmp_bytes()
 }
 
-/// Writes the trace of each column of `a` into a scratch polynomial at the radix of `a`,
-/// then normalizes it into `res`.
+/// Writes the trace of every column of `a` into the scratch at the radix of `a`, then normalizes them into `res`.
 pub fn glwe_ci_trace_reference<BE, M, R, A>(module: &M, res: &mut R, a: &A, scratch: &mut ScratchArena<'_, BE>)
 where
     BE: Backend,
@@ -131,24 +131,24 @@ where
     assert!(a.n().as_usize() <= module.n());
     assert_eq!(res.rank(), a.rank());
     let (res_base2k, res_k) = (res.base2k().as_usize(), res.k().as_usize());
-    for col in 0..res.rank().as_usize() + 1 {
-        let (mut tmp, mut scratch_1) =
-            scratch
-                .borrow()
-                .take_vec_znx_scratch::<ConjugateInvariant>(res.n().as_usize(), 1, a.size());
-        module.vec_znx_ci_trace(&mut tmp.to_backend_mut(), 0, &a.data, col);
-        module.vec_znx_normalize(
-            &mut res.data,
-            res_base2k,
-            res_k,
-            0,
-            col,
-            &tmp.to_backend_ref(),
-            a.base2k().as_usize(),
-            0,
-            &mut scratch_1,
-        );
-    }
+    let cols = res.rank().as_usize() + 1;
+    let (mut tmp, mut scratch_1) =
+        scratch
+            .borrow()
+            .take_vec_znx_scratch::<ConjugateInvariant>(res.n().as_usize(), cols, a.size());
+    module.vec_znx_ci_trace(cols, &mut tmp.to_backend_mut(), 0, &a.data, 0);
+    module.vec_znx_normalize(
+        cols,
+        &mut res.data,
+        res_base2k,
+        res_k,
+        0,
+        0,
+        &tmp.to_backend_ref(),
+        a.base2k().as_usize(),
+        0,
+        &mut scratch_1,
+    );
 }
 
 /// Embeds each column of `src` into `res`, a standard secret of twice its degree, tagged
@@ -177,7 +177,7 @@ where
             res_ref.rank() == src.rank(),
             "glwe_secret_ci_embed: embedded secret rank differs from the source rank"
         );
-        module.scalar_znx_ci_embed_columns(src.rank().as_usize(), res_ref.data_mut(), 0, src.data(), 0);
+        module.scalar_znx_ci_embed(src.rank().as_usize(), res_ref.data_mut(), 0, src.data(), 0);
     }
     *res.dist_mut() = Distribution::ENCAPSULATED("conjugate-invariant");
 }

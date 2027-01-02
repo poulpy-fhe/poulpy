@@ -21,7 +21,7 @@ pub trait MatZnxAddAssign<B: Backend, Rg: Ring = Standard> {
 /// Copy of one output column of every entry of a matrix into another.
 ///
 /// ```text
-/// op         mat_znx_copy(res, res_col, a, a_col)
+/// op         mat_znx_copy(cols, res, res_col, a, a_col)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[i,c,res_col,j] = a[i,c,a_col,j] for every row i < res.rows() and input column c, with a[i,c,a_col,j] = 0 for i >= a.rows(); the other output columns of res are untouched
@@ -33,7 +33,14 @@ pub trait MatZnxAddAssign<B: Backend, Rg: Ring = Standard> {
 /// ```
 pub trait MatZnxCopy<B: Backend, Rg: Ring = Standard> {
     /// Writes `a[i,c][a_col]` into `res[i,c][res_col]` for every entry of `res`, zero past the rows of `a`.
-    fn mat_znx_copy(&self, res: &mut MatZnxBackendMut<'_, B, Rg>, res_col: usize, a: &MatZnxBackendRef<'_, B, Rg>, a_col: usize);
+    fn mat_znx_copy(
+        &self,
+        cols: usize,
+        res: &mut MatZnxBackendMut<'_, B, Rg>,
+        res_col: usize,
+        a: &MatZnxBackendRef<'_, B, Rg>,
+        a_col: usize,
+    );
 }
 
 /// Scratch requirement of the matrix normalization operations.
@@ -55,7 +62,7 @@ pub trait MatZnxNormalizeTmpBytes {
 /// power-of-two offset.
 ///
 /// ```text
-/// op         mat_znx_normalize(res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
+/// op         mat_znx_normalize(cols, res, res_base2k, res_k, res_offset, res_col, a, a_base2k, a_col, scratch)
 /// class      derived
 /// mutation   out-of-place
 /// definition res[i,c][res_col] = canon([[a[i,c][a_col]]]_a_base2k * 2^res_offset, res_base2k, res_k, res.size()) for every row i < res.rows() and input column c, with a[i,c][a_col] = 0 for i >= a.rows(); the other output columns of res are untouched
@@ -72,6 +79,7 @@ pub trait MatZnxNormalize<B: Backend, Rg: Ring = Standard> {
     #[allow(clippy::too_many_arguments)]
     fn mat_znx_normalize(
         &self,
+        cols: usize,
         res: &mut MatZnxBackendMut<'_, B, Rg>,
         res_base2k: usize,
         res_k: usize,
@@ -88,7 +96,7 @@ pub trait MatZnxNormalize<B: Backend, Rg: Ring = Standard> {
 /// power-of-two offset.
 ///
 /// ```text
-/// op         mat_znx_normalize_assign(base2k, k, a_offset, a, a_col, scratch)
+/// op         mat_znx_normalize_assign(cols, base2k, k, a_offset, a, a_col, scratch)
 /// class      derived
 /// mutation   in-place
 /// definition a[i,c][a_col] = canon([[old(a)[i,c][a_col]]]_base2k * 2^a_offset, base2k, k, a.size()) for every row i and input column c; the other output columns of a are untouched
@@ -102,8 +110,10 @@ pub trait MatZnxNormalize<B: Backend, Rg: Ring = Standard> {
 pub trait MatZnxNormalizeAssign<B: Backend, Rg: Ring = Standard> {
     /// Replaces `a[i,c][a_col]` with its value scaled by `2^a_offset` and normalized at `base2k` and `k`, for every
     /// entry.
+    #[allow(clippy::too_many_arguments)]
     fn mat_znx_normalize_assign(
         &self,
+        cols: usize,
         base2k: usize,
         k: usize,
         a_offset: i64,

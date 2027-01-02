@@ -52,6 +52,7 @@ macro_rules! hal_impl_cnv {
         #[allow(clippy::too_many_arguments)]
         fn cnv_by_const_apply(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             mut res: &mut poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, $ring>,
             res_col: usize,
@@ -61,17 +62,23 @@ macro_rules! hal_impl_cnv {
             b_col: usize,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            let mut scratch = scratch.borrow();
-            <Self as $defaults<$ring>>::cnv_by_const_apply_default(
-                module,
-                cnv_offset,
-                &mut res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                &mut scratch,
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    let mut scratch = scratch.borrow();
+                    <Self as $defaults<$ring>>::cnv_by_const_apply_default(
+                        module,
+                        cnv_offset,
+                        &mut res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        &mut scratch,
+                    );
+                },
             );
         }
 
@@ -88,6 +95,7 @@ macro_rules! hal_impl_cnv {
         #[allow(clippy::too_many_arguments)]
         fn cnv_by_const_apply_add(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             mut res: &mut poulpy_hal::layouts::VecZnxBigBackendMut<'_, Self, $ring>,
             res_col: usize,
@@ -97,23 +105,30 @@ macro_rules! hal_impl_cnv {
             b_col: usize,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            let mut scratch = scratch.borrow();
-            <Self as $defaults<$ring>>::cnv_by_const_apply_add_default(
-                module,
-                cnv_offset,
-                &mut res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                &mut scratch,
+            ::poulpy_hal::oep::for_each_column(
+                cols,
+                [(res_col, 1, res.cols()), (a_col, 1, a.cols())],
+                |[res_col, a_col]| {
+                    let mut scratch = scratch.borrow();
+                    <Self as $defaults<$ring>>::cnv_by_const_apply_add_default(
+                        module,
+                        cnv_offset,
+                        &mut res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        &mut scratch,
+                    );
+                },
             );
         }
 
         #[allow(clippy::too_many_arguments)]
         fn cnv_apply_dft(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             mut res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
@@ -121,21 +136,30 @@ macro_rules! hal_impl_cnv {
             a_col: usize,
             b: &poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, $ring>,
             b_col: usize,
+            b_step: usize,
             b_galois: i64,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            let mut scratch = scratch.borrow();
-            <Self as $defaults<$ring>>::cnv_apply_dft_default(
-                module,
-                cnv_offset,
-                &mut res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-                &mut scratch,
+            ::poulpy_hal::oep::for_each_cnv_column(
+                cols,
+                (res_col, res.cols()),
+                (a_col, a.cols()),
+                (b_col, b_step, b.cols()),
+                |[res_col, a_col, b_col]| {
+                    let mut scratch = scratch.borrow();
+                    <Self as $defaults<$ring>>::cnv_apply_dft_default(
+                        module,
+                        cnv_offset,
+                        &mut res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        b_galois,
+                        &mut scratch,
+                    );
+                },
             );
         }
 
@@ -152,6 +176,7 @@ macro_rules! hal_impl_cnv {
         #[allow(clippy::too_many_arguments)]
         fn cnv_apply_dft_add(
             module: &Module<Self>,
+            cols: usize,
             cnv_offset: usize,
             mut res: &mut poulpy_hal::layouts::VecZnxDftBackendMut<'_, Self, $ring>,
             res_col: usize,
@@ -159,21 +184,30 @@ macro_rules! hal_impl_cnv {
             a_col: usize,
             b: &poulpy_hal::layouts::CnvPVecRBackendRef<'_, Self, $ring>,
             b_col: usize,
+            b_step: usize,
             b_galois: i64,
             scratch: &mut poulpy_hal::layouts::ScratchArena<'_, Self>,
         ) {
-            let mut scratch = scratch.borrow();
-            <Self as $defaults<$ring>>::cnv_apply_dft_add_default(
-                module,
-                cnv_offset,
-                &mut res,
-                res_col,
-                a,
-                a_col,
-                b,
-                b_col,
-                b_galois,
-                &mut scratch,
+            ::poulpy_hal::oep::for_each_cnv_column(
+                cols,
+                (res_col, res.cols()),
+                (a_col, a.cols()),
+                (b_col, b_step, b.cols()),
+                |[res_col, a_col, b_col]| {
+                    let mut scratch = scratch.borrow();
+                    <Self as $defaults<$ring>>::cnv_apply_dft_add_default(
+                        module,
+                        cnv_offset,
+                        &mut res,
+                        res_col,
+                        a,
+                        a_col,
+                        b,
+                        b_col,
+                        b_galois,
+                        &mut scratch,
+                    );
+                },
             );
         }
 

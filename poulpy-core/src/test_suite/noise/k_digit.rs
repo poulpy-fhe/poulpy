@@ -95,6 +95,7 @@ pub fn test_glwe_keyswitch_k_digit<BE: crate::test_suite::noise::TestBackend<Rg>
         let mut source_xe: Source = module.source([2u8; 32]);
         let mut source_xa: Source = module.source([3u8; 32]);
         module.vec_znx_fill_uniform_source(
+            1,
             in_base2k,
             k_in,
             &mut vec_znx_backend_mut::<BE, Rg>(&mut pt_in.data),
@@ -242,6 +243,7 @@ where
             let mut source_xe: Source = module.source([5u8; 32]);
             let mut source_xa: Source = module.source([6u8; 32]);
             module.vec_znx_fill_uniform_source(
+                1,
                 in_base2k,
                 k_in,
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_in.data),
@@ -291,6 +293,7 @@ where
             );
 
             module.vec_znx_rotate_assign(
+                1,
                 k as i64,
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut pt_in.data),
                 0,
@@ -318,6 +321,7 @@ where
             let mut phase: GLWEPlaintext<BE::OwnedBuf, BE::ZnxWord> = module.glwe_plaintext_alloc_from_infos(&glwe_out_infos);
             module.glwe_decrypt(&glwe_in, &mut phase, &sk_prepared, &mut scratch.borrow());
             module.vec_znx_rotate_assign(
+                1,
                 k as i64,
                 &mut vec_znx_backend_mut::<BE, Standard>(&mut phase.data),
                 0,

@@ -123,7 +123,7 @@ pub fn gglwe_gadget_dft_apply<BE, M, Rg: Ring>(
         dnum,
         a_k,
         scratch,
-        |res, a, a_col| module.vec_znx_dft_apply_columns(cols, 1, 0, res, res_col, a, a_col),
+        |res, a, a_col| module.vec_znx_dft_apply(cols, 1, 0, res, res_col, a, a_col),
     )
 }
 
@@ -203,7 +203,7 @@ fn gadget_dft_apply_with<BE, M, Rg: Ring>(
         return;
     };
     let (mut digits, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n(), cols, size);
-    module.vec_znx_gadget_decompose_columns(
+    module.vec_znx_gadget_decompose(
         cols,
         &mut digits,
         0,
@@ -400,7 +400,19 @@ pub fn gglwe_gadget_row_plaintext<BE, Rg: Ring>(
 {
     let position: usize = gglwe_gadget_row_position(k, row, k_digit, k_offset);
     let src = poulpy_hal::layouts::scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(pt);
-    BE::vec_znx_normalize(module, res, base2k, k, 1 - position as i64, res_col, &src, 1, pt_col, scratch);
+    BE::vec_znx_normalize(
+        module,
+        1,
+        res,
+        base2k,
+        k,
+        1 - position as i64,
+        res_col,
+        &src,
+        1,
+        pt_col,
+        scratch,
+    );
 }
 
 /// Bit position of gadget row `row`, refused unless it lies within the precision `k`.
@@ -456,7 +468,7 @@ pub fn gglwe_gadget_dft_apply_from_dft<BE, M, K, Rg: Ring>(
     let (k_digit, dnum) = (key.k_digit(), key.dnum());
     let mask_k = TorusPrecision((mask_small_size * key_base2k) as u32);
     let (mut mask_small, mut scratch_1) = scratch.borrow().take_vec_znx_scratch(a.n(), rank, mask_small_size);
-    module.vec_znx_idft_normalize_columns(
+    module.vec_znx_idft_normalize(
         rank,
         &mut mask_small,
         key_base2k,

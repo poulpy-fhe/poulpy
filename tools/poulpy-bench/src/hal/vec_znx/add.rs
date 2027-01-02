@@ -32,9 +32,7 @@ where
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let b = vec_znx_backend_ref::<B, Standard>(&b);
         let mut c = vec_znx_backend_mut::<B, Standard>(&mut c);
-        for i in 0..sweep.cols {
-            module.vec_znx_add(&mut c, i, &a, i, &b, i);
-        }
+        module.vec_znx_add(sweep.cols, &mut c, 0, &a, 0, &b, 0);
         module.synchronize();
         black_box(());
     });
@@ -55,9 +53,7 @@ where
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut b = vec_znx_backend_mut::<B, Standard>(&mut b);
-        for i in 0..sweep.cols {
-            module.vec_znx_add_assign(&mut b, i, &a, i);
-        }
+        module.vec_znx_add_assign(sweep.cols, &mut b, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -81,9 +77,7 @@ pub fn runner_vec_znx_add_scalar_assign<B: Backend<ZnxWord = i64>, M: Measuremen
     bencher.iter(|| {
         let a = scalar_znx_backend_ref::<B>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_add_scalar_assign(&mut res, i, sweep.size - 1, &a, i);
-        }
+        module.vec_znx_add_scalar_assign(sweep.cols, &mut res, 0, sweep.size - 1, &a, 0);
         module.synchronize();
         black_box(());
     });

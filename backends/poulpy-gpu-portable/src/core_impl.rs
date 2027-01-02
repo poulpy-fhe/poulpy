@@ -1,8 +1,8 @@
 //! Registration of the `poulpy-core` extension points.
 //!
 //! Every family forwards to its reference body, which composes HAL methods,
-//! except the step hooks and the products that have a fused kernel, and the
-//! operations of `core_operations`, which take every column in one launch.
+//! except the step hooks, the products that have a fused kernel, and the
+//! shifts in place of `core_shift`.
 
 use poulpy_core::{
     GLWELeftOperand, GLWELeftOperandRef, GLWENormalize, ScratchArenaTakeGLWE,
@@ -487,7 +487,7 @@ unsafe impl<RT: GpuRuntime, R: Ring> GGLWEProductDigitsStridedImpl<R> for NTT4x3
                 );
                 let body = body.map(|(body, col)| (body, col..col + 1));
                 let cols = res_dft.cols();
-                <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize_columns(
+                <Self as HalVecZnxDftImpl<R>>::vec_znx_idft_normalize(
                     module,
                     cols,
                     res,
@@ -792,6 +792,7 @@ where
         if shift(t) != 0 {
             let b = b.to_backend_ref();
             module.vec_znx_rsh(
+                1,
                 base2k,
                 shift(t),
                 &mut shifted.to_backend_mut(),
@@ -982,7 +983,7 @@ pub(crate) fn mul_prepared_plain_sum<RT: GpuRuntime, R, AP, BP, Rg: Ring>(
         .take_vec_znx_dft_scratch::<Rg>(n, cols, a_size + b_size - cnv_offset_hi);
     mul_prepared_plain_sum_dft(module, cnv_offset_hi, &mut sums, a, b, galois, false);
     res.set_canonical(true);
-    <NTT4x30Gpu<RT> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize_columns(
+    <NTT4x30Gpu<RT> as HalVecZnxDftImpl<Rg>>::vec_znx_idft_normalize(
         module,
         cols,
         res.to_backend_mut().data_mut(),
@@ -1439,7 +1440,7 @@ macro_rules! impl_mul_prepared_plain_sum {
 
 /// The families of both rings, registered through the upstream macros, which
 /// take a concrete backend type and expand once per ring: one invocation per runtime.
-/// `core_operations` registers the others for every runtime.
+/// `core_shift` registers the shifts for every runtime.
 macro_rules! impl_core {
     ($be:ty) => {
         $crate::core_automorphism::impl_automorphism!($be);
@@ -1456,6 +1457,14 @@ macro_rules! impl_core {
         $crate::core_linear_transformation::impl_linear_transformation!($be);
         impl_mul_plain!($be);
         impl_mul_prepared_plain_sum!($be);
+        ::poulpy_core::impl_glwe_add_reference_full!($be);
+        ::poulpy_core::impl_glwe_sub_reference_full!($be);
+        ::poulpy_core::impl_glwe_negate_reference_full!($be);
+        ::poulpy_core::impl_glwe_zero_reference_full!($be);
+        ::poulpy_core::impl_glwe_copy_reference_full!($be);
+        ::poulpy_core::impl_gglwe_copy_reference_full!($be);
+        ::poulpy_core::impl_ggsw_copy_reference_full!($be);
+        ::poulpy_core::impl_glwe_normalize_reference_full!($be);
         ::poulpy_core::impl_glwe_factored_evaluation_derived_full!($be);
         ::poulpy_core::impl_preparation_reference_full!($be);
         ::poulpy_core::impl_secret_reference_full!($be);
@@ -1472,9 +1481,11 @@ macro_rules! impl_core_standard {
         ::poulpy_core::impl_lwe_key_preparation_derived_full!($be);
         ::poulpy_core::impl_lwe_key_decompression_derived_full!($be);
         ::poulpy_core::impl_glwe_pack_derived_full!($be);
+        ::poulpy_core::impl_glwe_rotate_reference_full!($be);
         impl_mul_monomial_sum!($be);
         ::poulpy_core::impl_ggsw_rotate_derived_full!($be);
-        $crate::core_operations::impl_ci_conversion!($be);
+        ::poulpy_core::impl_glwe_mul_xp_minus_one_reference_full!($be);
+        ::poulpy_core::impl_glwe_ci_conversion_reference_full!($be);
     };
 }
 

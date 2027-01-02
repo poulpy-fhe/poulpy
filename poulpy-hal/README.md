@@ -153,7 +153,7 @@ use poulpy_hal::{
 use poulpy_cpu_avx::FFT64Avx;
 
 let module = Module::<FFT64Avx>::new(1 << 12);
-module.vec_znx_add(&mut res, 0, &a, 0, &b, 0);
+module.vec_znx_add(2, &mut res, 0, &a, 0, &b, 0); // columns 0 and 1
 ```
 
 Delegate in `poulpy-hal`, generic over the operands' ring `Rg` (`Standard` or `ConjugateInvariant`):
@@ -165,6 +165,7 @@ where
 {
     fn vec_znx_add(
         &self,
+        cols: usize,
         res: &mut VecZnxBackendMut<'_, BE, Rg>,
         res_col: usize,
         a: &VecZnxBackendRef<'_, BE, Rg>,
@@ -172,7 +173,7 @@ where
         b: &VecZnxBackendRef<'_, BE, Rg>,
         b_col: usize,
     ) {
-        BE::vec_znx_add(self, res, res_col, a, a_col, b, b_col)
+        BE::vec_znx_add(self, cols, res, res_col, a, a_col, b, b_col)
     }
 }
 ```
@@ -189,7 +190,7 @@ where
 }
 ```
 
-CPU helper in `poulpy-cpu-portable` (excerpt from `HalVecZnxDefault`):
+The macros check every column of a call, then run the CPU helper on each (excerpt from `HalVecZnxDefault` of `poulpy-cpu-portable`):
 
 ```rust
 pub trait HalVecZnxDefault<Rg: Ring = Standard>: Backend<ZnxWord = i64>

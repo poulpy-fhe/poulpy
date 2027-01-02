@@ -30,9 +30,8 @@ where
     res.set_canonical(a.is_canonical());
     let mut res = res.to_backend_mut();
     let a = a.to_backend_ref();
-    for col in 0..res.rank().as_usize() + 1 {
-        BE::vec_znx_switch_ring(module, &mut res.data, col, &a.data, col);
-    }
+    let cols = res.rank().as_usize() + 1;
+    BE::vec_znx_switch_ring(module, cols, &mut res.data, 0, &a.data, 0);
 }
 
 /// Refuses, before `sk_ci` is embedded into the scratch, what the nested embedding and switching-key encryption refuse.

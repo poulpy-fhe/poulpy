@@ -75,7 +75,7 @@ mod core_impl;
 #[cfg(feature = "enable-core")]
 mod core_linear_transformation;
 #[cfg(feature = "enable-core")]
-mod core_operations;
+mod core_shift;
 #[cfg(feature = "enable-ckks")]
 mod float;
 #[cfg(feature = "enable-gbfv")]

@@ -603,10 +603,10 @@ pub fn gglwe_product_idft_normalize_reference<BE, M, Rg: Ring>(
     module.gglwe_product_dft_reference(res_dft, a, key, term_count, &mut scratch.borrow());
     for (col, addend) in addends.iter().enumerate() {
         if let Some((addend, addend_col)) = addend {
-            module.vec_znx_dft_add_assign(res_dft, col, addend, *addend_col);
+            module.vec_znx_dft_add_assign(1, res_dft, col, addend, *addend_col);
         }
     }
-    module.vec_znx_idft_normalize_columns(
+    module.vec_znx_idft_normalize(
         res_dft.cols(),
         res,
         res_base2k,
@@ -716,17 +716,15 @@ pub fn gglwe_product_fused_reference<BE, M, Rg: Ring>(
     module.gglwe_product_dft_reference(&mut product, a, key, term_count, &mut scratch_1.borrow());
     for (col, addend) in addends.iter().enumerate() {
         if let Some((addend, addend_col)) = addend {
-            module.vec_znx_dft_add_assign(&mut product, col, addend, *addend_col);
+            module.vec_znx_dft_add_assign(1, &mut product, col, addend, *addend_col);
         }
     }
     let product = product.to_backend_ref();
     match (automorphism, accumulate) {
-        (None, true) => module.vec_znx_dft_add_columns_assign(cols, res, 0, &product, 0),
-        (None, false) => module.vec_znx_dft_copy_columns(cols, 1, 0, res, 0, &product, 0),
-        (Some(plan), true) => {
-            module.vec_znx_dft_automorphism_columns_add_with_plan(cols, plan, res, 0, &product, 0, &mut scratch_1)
-        }
-        (Some(plan), false) => module.vec_znx_dft_automorphism_columns_with_plan(cols, plan, res, 0, &product, 0),
+        (None, true) => module.vec_znx_dft_add_assign(cols, res, 0, &product, 0),
+        (None, false) => module.vec_znx_dft_copy(cols, 1, 0, res, 0, &product, 0),
+        (Some(plan), true) => module.vec_znx_dft_automorphism_add_with_plan(cols, plan, res, 0, &product, 0, &mut scratch_1),
+        (Some(plan), false) => module.vec_znx_dft_automorphism_with_plan(cols, plan, res, 0, &product, 0),
     }
 }
 
@@ -791,7 +789,7 @@ pub fn gglwe_product_digits_strided_reference<BE: Backend, Rg: Ring>(
     for di in 0..dsize {
         let digit_size = ((a_size + di) / dsize).min(dnum);
         let (mut digit, mut digit_scratch) = scratch.borrow().take_vec_znx_dft_scratch(res.n(), cols, digit_size);
-        module.vec_znx_dft_copy_columns(cols, dsize, dsize - di - 1, &mut digit, 0, a, 0);
+        module.vec_znx_dft_copy(cols, dsize, dsize - di - 1, &mut digit, 0, a, 0);
         // Digit-width contract on `GLWEKeyswitchReference`: `di == 0` overwrites at
         // full width, the accumulating digits above it are narrowed.
         if di == 0 {
@@ -1012,7 +1010,7 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         if canonical && a_base2k == key_base2k {
             glwe_keyswitch_operand(module, &mut a_dft, &&a, key, &mut scratch_2);
         } else {
-            module.vec_znx_normalize_columns(
+            module.vec_znx_normalize(
                 a.rank().as_usize(),
                 &mut a_tmp.data,
                 key_base2k,
@@ -1034,13 +1032,25 @@ pub fn glwe_keyswitch_reference<BE, R, A, Rg: Ring>(
         let mut body = (a_k > 0).then(|| vec_znx_backend_ref_from_ref::<BE, Rg>(&a.data));
         // Lowering keeps the integer part of the digits it reads, so a body that is not canonical is normalized first.
         if let Some(lazy) = body.as_ref().filter(|_| k_offset > 0 && !canonical) {
-            module.vec_znx_normalize(&mut a_body, a_base2k, a_k, 0, 0, lazy, a_base2k, 0, &mut scratch_4.borrow());
+            module.vec_znx_normalize(
+                1,
+                &mut a_body,
+                a_base2k,
+                a_k,
+                0,
+                0,
+                lazy,
+                a_base2k,
+                0,
+                &mut scratch_4.borrow(),
+            );
             body = Some(a_body.to_backend_ref());
         }
         // One normalization brings the body to the radix of the key at its own place, `k_offset` bits below the input,
         // on limbs the product has, see `gglwe_product_output_size`.
         if let Some(source) = &body {
             module.vec_znx_normalize(
+                1,
                 &mut res_small,
                 key_base2k,
                 a_k + k_offset,
@@ -1194,7 +1204,7 @@ pub fn glwe_keyswitch_assign_reference<BE, R, Rg: Ring>(
     } else {
         let source = GLWEToBackendRef::<BE, Rg>::to_backend_ref(res);
         glwe_keyswitch_operand(module, &mut a_dft, &&source, key, &mut scratch_2);
-        module.vec_znx_copy(&mut a.data, 0, &source.data, 0);
+        module.vec_znx_copy(1, &mut a.data, 0, &source.data, 0);
     }
     glwe_keyswitch_from_operand(
         module,

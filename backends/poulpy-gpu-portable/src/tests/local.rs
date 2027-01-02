@@ -33,7 +33,6 @@ use poulpy_hal::{
         VecZnxDftToBackendRef, VecZnxShape, VmpPMatToBackendMut, VmpPMatToBackendRef, ZnxView, rounding_remainder_size,
     },
     sampling::Noise,
-    source::PrivateSeed,
     test_suite::{
         TestParams, convolution::test_convolution_embed_right_prepare, download_vec_znx, upload_vec_znx, vec_znx_backend_mut,
         vec_znx_backend_ref,
@@ -67,6 +66,7 @@ fn transformed<R: Ring>(module: &Module<Gpu>, n: usize, cols: usize, size: usize
     let mut dft = module.vec_znx_dft_alloc(n, cols, size);
     for col in 0..cols {
         module.vec_znx_dft_apply(
+            1,
             1,
             0,
             &mut dft.to_backend_mut(),
@@ -116,6 +116,7 @@ fn digits_case<R: Ring>(
         let mut dft = module.vec_znx_dft_alloc(n, cols_in, a_size);
         for col in 0..cols_in {
             module.vec_znx_dft_apply(
+                1,
                 1,
                 0,
                 &mut dft.to_backend_mut(),
@@ -188,12 +189,13 @@ fn digits_case<R: Ring>(
         let mut rotated_have = transformed::<R>(module, n, cols_out, res_size, &mut seed);
         let mut sum = module.vec_znx_dft_alloc(n, cols_out, product_size);
         for col in 0..cols_out {
-            module.vec_znx_dft_copy(1, 0, &mut sum.to_backend_mut(), col, &want.to_backend_ref(), col);
+            module.vec_znx_dft_copy(1, 1, 0, &mut sum.to_backend_mut(), col, &want.to_backend_ref(), col);
         }
-        module.vec_znx_dft_add_assign(&mut sum.to_backend_mut(), 0, &body.to_backend_ref(), 0);
+        module.vec_znx_dft_add_assign(1, &mut sum.to_backend_mut(), 0, &body.to_backend_ref(), 0);
         for col in 0..cols_out {
             if accumulate {
                 module.vec_znx_dft_automorphism_add_with_plan(
+                    1,
                     &plan,
                     &mut rotated_want.to_backend_mut(),
                     col,
@@ -203,6 +205,7 @@ fn digits_case<R: Ring>(
                 );
             } else {
                 module.vec_znx_dft_automorphism_with_plan(
+                    1,
                     &plan,
                     &mut rotated_want.to_backend_mut(),
                     col,
@@ -343,7 +346,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                 );
                 for (col, addend) in addends.iter().enumerate() {
                     if let Some((addend, addend_col)) = addend {
-                        module.vec_znx_dft_add_assign(&mut want_dft.to_backend_mut(), col, *addend, *addend_col);
+                        module.vec_znx_dft_add_assign(1, &mut want_dft.to_backend_mut(), col, *addend, *addend_col);
                     }
                 }
                 assert!(crate::hal_impl::gglwe_product_digits_strided_inverse(
@@ -357,8 +360,9 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                 ));
                 crate::hal_impl::idft_tail(&module, &mut have_dft.to_backend_mut());
                 for col in 0..2 {
-                    let body = if extras && col == 0 { Some((&body_ref, 0)) } else { None };
+                    let body = if extras && col == 0 { Some((&body_ref, 0..1)) } else { None };
                     module.vec_znx_idft_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<Gpu, Standard>(&mut want),
                         52,
                         res_size * 52,
@@ -367,8 +371,8 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         &mut want_dft.to_backend_mut(),
                         col,
                         52,
-                        body,
-                        None,
+                        body.clone(),
+                        &mut [],
                         &mut scratch.arena(),
                     );
                     crate::hal_impl::idft_normalize_columns_after_tail(
@@ -380,7 +384,7 @@ fn product_with_fused_inverse_matches_product_then_inverse() {
                         0,
                         &mut have_dft.to_backend_mut(),
                         52,
-                        body.map(|(body, col)| (body, col..col + 1)),
+                        body,
                         &mut [],
                         &mut scratch.arena(),
                     );
@@ -432,7 +436,7 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
         let mut sources_owned = ScratchOwned::<Gpu>::alloc(m * 16 * n * a_size + (1 << 20));
         let (mut sources_laid, _) = sources_owned.arena().take_vec_znx_dft_slice_scratch(n, m, 1, a_size);
         for (laid, source) in sources_laid.iter_mut().zip(&sources) {
-            module.vec_znx_dft_copy(1, 0, &mut laid.to_backend_mut(), 0, &source.to_backend_ref(), 0);
+            module.vec_znx_dft_copy(1, 1, 0, &mut laid.to_backend_mut(), 0, &source.to_backend_ref(), 0);
         }
         let bodies: Vec<_> = (0..m).map(|_| vector::<Standard>(n, 1, res_size, &mut seed)).collect();
         let wants: Vec<_> = (0..m)
@@ -449,6 +453,7 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                 for col in 0..2 {
                     let body = vec_znx_backend_ref::<Gpu, Standard>(&bodies[i]);
                     module.vec_znx_idft_normalize(
+                        1,
                         &mut vec_znx_backend_mut::<Gpu, Standard>(&mut want),
                         52,
                         normalize_size * 52,
@@ -457,8 +462,8 @@ fn inverse_tails_of_many_source_products_match_the_whole_transform() {
                         &mut want_dft.to_backend_mut(),
                         col,
                         52,
-                        (col == 0).then_some((&body, 0)),
-                        None,
+                        (col == 0).then_some((&body, 0..1)),
+                        &mut [],
                         &mut scratch.arena(),
                     );
                 }
@@ -642,12 +647,12 @@ fn mul_columns_case<R: Ring>(
         let mut diag = diag_want.to_backend_mut();
         let mut cross = cross_want.to_backend_mut();
         for i in 0..2 {
-            module.cnv_apply_dft(offset, &mut diag, i, &left, i, &right, i, 1, &mut scratch.arena());
+            module.cnv_apply_dft(1, offset, &mut diag, i, &left, i, &right, i, 0, 1, &mut scratch.arena());
         }
         module.cnv_pairwise_apply_dft(offset, &mut cross, 0, &left, &right, 0, 1, &mut scratch.arena());
         let diag_ref = vec_znx_dft_backend_ref_from_mut(&diag);
-        module.vec_znx_dft_sub_assign(&mut cross, 0, &diag_ref, 0);
-        module.vec_znx_dft_sub_assign(&mut cross, 0, &diag_ref, 1);
+        module.vec_znx_dft_sub_assign(1, &mut cross, 0, &diag_ref, 0);
+        module.vec_znx_dft_sub_assign(1, &mut cross, 0, &diag_ref, 1);
     }
     crate::hal_impl::glwe_mul_columns(
         module,
@@ -769,9 +774,9 @@ fn mul_columns_sum_case<R: Ring>(
             let pair_diag = diag_pair.to_backend_mut();
             let pair_cross = cross_pair.to_backend_mut();
             for col in 0..2 {
-                module.vec_znx_dft_add_assign(&mut diag, col, &vec_znx_dft_backend_ref_from_mut(&pair_diag), col);
+                module.vec_znx_dft_add_assign(1, &mut diag, col, &vec_znx_dft_backend_ref_from_mut(&pair_diag), col);
             }
-            module.vec_znx_dft_add_assign(&mut cross, 0, &vec_znx_dft_backend_ref_from_mut(&pair_cross), 0);
+            module.vec_znx_dft_add_assign(1, &mut cross, 0, &vec_znx_dft_backend_ref_from_mut(&pair_cross), 0);
         }
     }
     let mut diag_have = transformed::<R>(module, n, 2, diag_size, &mut seed);
@@ -1075,7 +1080,7 @@ fn one_limb_sum_case<R: Ring>(module: &Module<Gpu>, n: usize, b_n: usize, galois
             (left, right)
         })
         .collect();
-    let terms: Vec<poulpy_hal::layouts::CnvDftAccTerm<'_, Gpu, R>> = prepared
+    let mut terms: Vec<poulpy_hal::layouts::CnvDftAccTerm<'_, Gpu, R>> = prepared
         .iter()
         .zip(galois)
         .map(|((left, right), &b_galois)| poulpy_hal::layouts::CnvDftAccTerm {
@@ -1095,18 +1100,21 @@ fn one_limb_sum_case<R: Ring>(module: &Module<Gpu>, n: usize, b_n: usize, galois
         let mut res = want.to_backend_mut();
         if index == 0 {
             module.cnv_apply_dft(
+                1,
                 offset,
                 &mut res,
                 0,
                 &term.a,
                 0,
                 &term.b,
+                0,
                 0,
                 term.b_galois,
                 &mut scratch.arena(),
             );
         } else {
             module.cnv_apply_dft_add(
+                1,
                 offset,
                 &mut res,
                 0,
@@ -1114,12 +1122,13 @@ fn one_limb_sum_case<R: Ring>(module: &Module<Gpu>, n: usize, b_n: usize, galois
                 0,
                 &term.b,
                 0,
+                0,
                 term.b_galois,
                 &mut scratch.arena(),
             );
         }
     }
-    module.cnv_apply_dft_sum(offset, &mut have.to_backend_mut(), 0, &terms, &mut scratch.arena());
+    module.cnv_apply_dft_sum(1, offset, &mut have.to_backend_mut(), 0, &mut terms, &mut scratch.arena());
     assert!(
         want == have,
         "one-limb convolution sum differs: n={n} b_n={b_n} galois={galois:?}"
@@ -1197,25 +1206,8 @@ macro_rules! bootstrap_shapes {
             let mut big = module.vec_znx_big_alloc(n, cols, size);
             let mut out = upload(n, cols, size, &mut 1);
             for col in 0..cols {
-                module.vec_znx_idft_apply(
-                    &mut big.to_backend_mut(),
-                    col,
-                    &dft.to_backend_ref(),
-                    col,
-                    &mut arena(module.vec_znx_idft_apply_tmp_bytes()).arena(),
-                );
-                module.vec_znx_big_normalize(
-                    &mut vec_znx_backend_mut::<B, Standard>(&mut out),
-                    base2k,
-                    size * base2k,
-                    0,
-                    col,
-                    &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
-                    base2k,
-                    col,
-                    None,
-                    &mut arena(module.vec_znx_big_normalize_tmp_bytes()).arena(),
-                );
+                module.vec_znx_idft_apply(1, &mut big.to_backend_mut(), col, &dft.to_backend_ref(), col, &mut arena(module.vec_znx_idft_apply_tmp_bytes()).arena());
+                module.vec_znx_big_normalize(1, &mut vec_znx_backend_mut::<B, Standard>(&mut out), base2k, size * base2k, 0, col, &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big), base2k, col, &mut [], &mut arena(module.vec_znx_big_normalize_tmp_bytes()).arena());
             }
             B::to_host_bytes(out.data())
         };
@@ -1243,14 +1235,7 @@ macro_rules! bootstrap_shapes {
             for a_size in a_sizes {
                 let a = upload(n, 1, a_size, &mut seed);
                 let mut a_dft = module.vec_znx_dft_alloc(n, 1, a_size);
-                module.vec_znx_dft_apply(
-                    1,
-                    0,
-                    &mut a_dft.to_backend_mut(),
-                    0,
-                    &vec_znx_backend_ref::<B, Standard>(&a),
-                    0,
-                );
+                module.vec_znx_dft_apply(1, 1, 0, &mut a_dft.to_backend_mut(), 0, &vec_znx_backend_ref::<B, Standard>(&a), 0);
                 let mut switched = module.vec_znx_dft_alloc(n, 2, a_size + 2);
                 let bytes = gglwe_product_digits_strided_tmp_bytes_reference(
                     &module, a_size + 2, 1, a_size, dsize, rows, 1, 2, key_size,
@@ -1299,7 +1284,7 @@ macro_rules! bootstrap_shapes {
             }
             let mut summed = module.vec_znx_dft_alloc(n, 2, size);
             for col in 0..2 {
-                let terms: Vec<poulpy_hal::layouts::CnvDftAccTerm<'_, B>> = lefts
+                let mut terms: Vec<poulpy_hal::layouts::CnvDftAccTerm<'_, B>> = lefts
                     .iter()
                     .zip(&rights)
                     .map(|(left, right)| poulpy_hal::layouts::CnvDftAccTerm {
@@ -1311,7 +1296,7 @@ macro_rules! bootstrap_shapes {
                     })
                     .collect();
                 let bytes = <Module<B> as CnvOps<B>>::cnv_apply_dft_sum_tmp_bytes(&module, 0, size, size, 1);
-                module.cnv_apply_dft_sum(0, &mut summed.to_backend_mut(), col, &terms, &mut arena(bytes).arena());
+                module.cnv_apply_dft_sum(1, 0, &mut summed.to_backend_mut(), col, &mut terms, &mut arena(bytes).arena());
             }
             results.push((format!("convolution sum terms={terms} size={size} ratio={ratio}"), normalized(&summed)));
         }
@@ -1400,18 +1385,7 @@ macro_rules! big_normalized {
         );
         let mut res: VecZnx<<B as Backend>::OwnedBuf, i64> =
             VecZnx::from_data(B::from_host_bytes($res_bytes), $n, 1, $res_size);
-        module.vec_znx_big_normalize(
-            &mut vec_znx_backend_mut::<B, Standard>(&mut res),
-            $res_base2k,
-            $res_size * $res_base2k,
-            $offset,
-            0,
-            &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big),
-            $a_base2k,
-            0,
-            None,
-            &mut scratch.arena(),
-        );
+        module.vec_znx_big_normalize(1, &mut vec_znx_backend_mut::<B, Standard>(&mut res), $res_base2k, $res_size * $res_base2k, $offset, 0, &poulpy_hal::layouts::VecZnxBigToBackendRef::to_backend_ref(&big), $a_base2k, 0, &mut [], &mut scratch.arena());
         B::to_host_bytes(res.data())
     }};
 }
@@ -1480,21 +1454,10 @@ macro_rules! big_carried {
             VecZnx::from_data(B::from_host_bytes(&$before[..$n * size * 8]), $n, 1, size)
         };
         let (mut res, mut quotient, mut remainder) = (column(res_size), column(quotient_size), column(remainder_size.unwrap_or(1)));
-        module.vec_znx_big_normalize(
-            &mut vec_znx_backend_mut::<B, $ring>(&mut res),
-            res_base2k,
-            res_k,
-            offset,
-            0,
-            &VecZnxBigToBackendRef::to_backend_ref(&big),
-            a_base2k,
-            0,
-            Some(poulpy_hal::layouts::RoundingWitness::Carry(RoundingCarry {
+        module.vec_znx_big_normalize(1, &mut vec_znx_backend_mut::<B, $ring>(&mut res), res_base2k, res_k, offset, 0, &VecZnxBigToBackendRef::to_backend_ref(&big), a_base2k, 0, &mut [poulpy_hal::layouts::RoundingWitness::Carry(RoundingCarry {
                 quotient: (vec_znx_backend_mut::<B, $ring>(&mut quotient), 0),
                 remainder: remainder_size.map(|_| (vec_znx_backend_mut::<B, $ring>(&mut remainder), 0)),
-            })),
-            &mut scratch.arena(),
-        );
+            })], &mut scratch.arena());
         (
             B::to_host_bytes(res.data()),
             B::to_host_bytes(quotient.data()),
@@ -1661,6 +1624,7 @@ fn big_normalize_sum_is_the_source() {
                         let mut res: VecZnx<<Gpu as Backend>::OwnedBuf, i64> =
                             VecZnx::from_data(Gpu::from_host_bytes(&before[..n * res_size * 8]), n, 1, res_size);
                         module.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
                             res_base2k,
                             res_k,
@@ -1669,7 +1633,8 @@ fn big_normalize_sum_is_the_source() {
                             &VecZnxBigToBackendRef::to_backend_ref(&big),
                             a_base2k,
                             0,
-                            sum.map(|sum| RoundingWitness::Sum(VecZnxBigToBackendMut::to_backend_mut(sum), 0)),
+                            sum.map(|sum| RoundingWitness::Sum(VecZnxBigToBackendMut::to_backend_mut(sum), 0))
+                                .as_mut_slice(),
                             &mut scratch.arena(),
                         );
                         Gpu::to_host_bytes(res.data())
@@ -1728,7 +1693,15 @@ fn idft_normalize_carry_on<R: Ring>() {
                 let dropped = rounding_remainder_size(res_k, offset, size, a_base2k);
                 let transform = || {
                     let mut dft = module.vec_znx_dft_alloc(n, 1, size);
-                    module.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), 0, &vec_znx_backend_ref::<Gpu, R>(&source), 0);
+                    module.vec_znx_dft_apply(
+                        1,
+                        1,
+                        0,
+                        &mut dft.to_backend_mut(),
+                        0,
+                        &vec_znx_backend_ref::<Gpu, R>(&source),
+                        0,
+                    );
                     dft
                 };
                 let mut carried = Vec::new();
@@ -1743,6 +1716,7 @@ fn idft_normalize_carry_on<R: Ring>() {
                     let mut dft = transform();
                     if fused {
                         module.vec_znx_idft_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<Gpu, R>(&mut res),
                             res_base2k,
                             res_k,
@@ -1751,17 +1725,25 @@ fn idft_normalize_carry_on<R: Ring>() {
                             &mut dft.to_backend_mut(),
                             0,
                             a_base2k,
-                            with_addend.then_some((&addend_ref, 0)),
-                            Some(RoundingWitness::Carry(carry)),
+                            with_addend.then_some((&addend_ref, 0..1)),
+                            &mut [RoundingWitness::Carry(carry)],
                             &mut scratch.arena(),
                         );
                     } else {
                         let mut sum = module.vec_znx_big_alloc(n, 1, size);
-                        module.vec_znx_idft_apply(&mut sum.to_backend_mut(), 0, &dft.to_backend_ref(), 0, &mut scratch.arena());
+                        module.vec_znx_idft_apply(
+                            1,
+                            &mut sum.to_backend_mut(),
+                            0,
+                            &dft.to_backend_ref(),
+                            0,
+                            &mut scratch.arena(),
+                        );
                         if with_addend {
-                            module.vec_znx_big_add_small_assign(&mut sum.to_backend_mut(), 0, &addend_ref, 0);
+                            module.vec_znx_big_add_small_assign(1, &mut sum.to_backend_mut(), 0, &addend_ref, 0);
                         }
                         module.vec_znx_big_normalize(
+                            1,
                             &mut vec_znx_backend_mut::<Gpu, R>(&mut res),
                             res_base2k,
                             res_k,
@@ -1770,7 +1752,7 @@ fn idft_normalize_carry_on<R: Ring>() {
                             &VecZnxBigToBackendRef::to_backend_ref(&sum),
                             a_base2k,
                             0,
-                            Some(poulpy_hal::layouts::RoundingWitness::Carry(carry)),
+                            &mut [poulpy_hal::layouts::RoundingWitness::Carry(carry)],
                             &mut scratch.arena(),
                         );
                     }
@@ -1815,7 +1797,7 @@ fn idft_normalize_carry_is_the_carry_of_its_sum() {
     let source = VecZnx::from_data(Gpu::from_host_bytes(&bytes), n, 1, size);
     let addend = vec_znx_backend_ref::<Gpu, R>(&source);
     let mut dft = module.vec_znx_dft_alloc(n, 1, size);
-    module.vec_znx_dft_apply(1, 0, &mut dft.to_backend_mut(), 0, &addend, 0);
+    module.vec_znx_dft_apply(1, 1, 0, &mut dft.to_backend_mut(), 0, &addend, 0);
     let mut res = vector::<R>(n, 1, 5, &mut seed.clone());
     let mut quotient = vector::<R>(n, 1, 2300, &mut seed.clone());
     let mut remainder = vector::<R>(n, 1, dropped + 1, &mut seed);
@@ -1825,6 +1807,7 @@ fn idft_normalize_carry_is_the_carry_of_its_sum() {
     };
     let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_normalize_carry_tmp_bytes(5, size, 2300, dropped));
     module.vec_znx_idft_normalize(
+        1,
         &mut vec_znx_backend_mut::<Gpu, R>(&mut res),
         62,
         k,
@@ -1833,8 +1816,8 @@ fn idft_normalize_carry_is_the_carry_of_its_sum() {
         &mut dft.to_backend_mut(),
         0,
         1,
-        Some((&addend, 0)),
-        Some(RoundingWitness::Carry(carry)),
+        Some((&addend, 0..1)),
+        &mut [RoundingWitness::Carry(carry)],
         &mut scratch.arena(),
     );
     assert!(Gpu::to_host_bytes(res.data()) == want.0, "output across launches");
@@ -1852,28 +1835,9 @@ macro_rules! idft_normalized {
         let source = VecZnx::from_data(B::from_host_bytes($bytes), $n, 1, $size);
         let addend = VecZnx::from_data(B::from_host_bytes($addend), $n, 1, $size);
         let mut dft = module.vec_znx_dft_alloc($n, 1, $size);
-        module.vec_znx_dft_apply(
-            1,
-            0,
-            &mut dft.to_backend_mut(),
-            0,
-            &vec_znx_backend_ref::<B, Standard>(&source),
-            0,
-        );
+        module.vec_znx_dft_apply(1, 1, 0, &mut dft.to_backend_mut(), 0, &vec_znx_backend_ref::<B, Standard>(&source), 0);
         let mut res: VecZnx<<B as Backend>::OwnedBuf, i64> = VecZnx::from_data(B::from_host_bytes($res_bytes), $n, 1, $res_size);
-        module.vec_znx_idft_normalize(
-            &mut vec_znx_backend_mut::<B, Standard>(&mut res),
-            $res_base2k,
-            $res_size * $res_base2k,
-            0,
-            0,
-            &mut dft.to_backend_mut(),
-            0,
-            $a_base2k,
-            Some((&vec_znx_backend_ref::<B, Standard>(&addend), 0)),
-            None,
-            &mut scratch.arena(),
-        );
+        module.vec_znx_idft_normalize(1, &mut vec_znx_backend_mut::<B, Standard>(&mut res), $res_base2k, $res_size * $res_base2k, 0, 0, &mut dft.to_backend_mut(), 0, $a_base2k, Some((&vec_znx_backend_ref::<B, Standard>(&addend), 0..1)), &mut [], &mut scratch.arena());
         B::to_host_bytes(res.data())
     }};
 }
@@ -1904,6 +1868,81 @@ fn idft_normalize_at_wide_radices_matches_portable() {
     }
 }
 
+/// Several columns at radices beyond a kernel's, which take one normalization each, agree with the portable backend.
+#[test]
+fn columns_at_wide_radices_match_portable() {
+    macro_rules! normalized {
+        ($B:ty, $a:expr, $before:expr, $res_size:expr, $a_base2k:expr, $res_base2k:expr) => {{
+            let module = Module::<$B>::new(N as u64);
+            let of = |bytes: &[u8], cols: usize, size: usize| -> VecZnx<<$B as Backend>::OwnedBuf, i64> {
+                VecZnx::from_data(<$B>::from_host_bytes(bytes), N, cols, size)
+            };
+            let (a, res_k) = (of($a, 3, 3), $res_size * $res_base2k);
+            let mut scratch = ScratchOwned::<$B>::alloc(
+                module
+                    .vec_znx_idft_normalize_tmp_bytes($res_size, 3)
+                    .max(module.vec_znx_big_normalize_tmp_bytes()),
+            );
+            let mut big = module.vec_znx_big_alloc(N, 3, 3);
+            module.vec_znx_big_from_small(3, &mut big.to_backend_mut(), 0, &vec_znx_backend_ref::<$B, Standard>(&a), 0);
+            let mut of_big = of($before, 4, $res_size);
+            module.vec_znx_big_normalize(
+                3,
+                &mut vec_znx_backend_mut::<$B, Standard>(&mut of_big),
+                $res_base2k,
+                res_k,
+                0,
+                1,
+                &big.to_backend_ref(),
+                $a_base2k,
+                0,
+                &mut [],
+                &mut scratch.arena(),
+            );
+            let mut dft = module.vec_znx_dft_alloc(N, 3, 3);
+            module.vec_znx_dft_apply(
+                3,
+                1,
+                0,
+                &mut dft.to_backend_mut(),
+                0,
+                &vec_znx_backend_ref::<$B, Standard>(&a),
+                0,
+            );
+            let mut of_dft = of($before, 4, $res_size);
+            module.vec_znx_idft_normalize(
+                3,
+                &mut vec_znx_backend_mut::<$B, Standard>(&mut of_dft),
+                $res_base2k,
+                res_k,
+                0,
+                1,
+                &mut dft.to_backend_mut(),
+                0,
+                $a_base2k,
+                Some((&vec_znx_backend_ref::<$B, Standard>(&a), 1..3)),
+                &mut [],
+                &mut scratch.arena(),
+            );
+            (<$B>::to_host_bytes(of_big.data()), <$B>::to_host_bytes(of_dft.data()))
+        }};
+    }
+    let mut seed = 0x0b57_ac1e_u64;
+    for (a_base2k, res_base2k, res_size) in [(100, 62, 5), (127, 64, 6), (50, 64, 3), (50, 50, 3)] {
+        let (a, before) = (coefficients(N * 9, &mut seed), coefficients(N * 4 * res_size, &mut seed));
+        let have = normalized!(Gpu, &a, &before, res_size, a_base2k, res_base2k);
+        let want = normalized!(
+            poulpy_cpu_portable::NTT4x30Portable,
+            &a,
+            &before,
+            res_size,
+            a_base2k,
+            res_base2k
+        );
+        assert!(have == want, "radix {a_base2k} to {res_base2k}");
+    }
+}
+
 /// A limb range of a DFT-domain vector is a view with a non-zero base: what
 /// is written through it lands in those limbs and nowhere else.
 #[test]
@@ -1917,6 +1956,7 @@ fn dft_limb_range_view() {
     for col in 0..cols {
         module.vec_znx_dft_apply(
             1,
+            1,
             0,
             &mut dft.to_backend_mut(),
             col,
@@ -1928,13 +1968,14 @@ fn dft_limb_range_view() {
         let mut full = dft.to_backend_mut();
         let mut middle = full.with_limb_range_mut(1, 4);
         for col in 0..cols {
-            module.vec_znx_dft_apply(1, 0, &mut middle, col, &vec_znx_backend_ref::<Gpu, Standard>(&inside), col);
+            module.vec_znx_dft_apply(1, 1, 0, &mut middle, col, &vec_znx_backend_ref::<Gpu, Standard>(&inside), col);
         }
     }
     let mut scratch = ScratchOwned::<Gpu>::alloc(module.vec_znx_idft_apply_tmp_bytes());
     let mut big = module.vec_znx_big_alloc(n, cols, size);
     for col in 0..cols {
         module.vec_znx_idft_apply(
+            1,
             &mut big.to_backend_mut(),
             col,
             &dft.to_backend_ref(),
@@ -1997,6 +2038,7 @@ fn idft_normalize_windows() {
             for dft in [&mut dft, &mut dft_dense] {
                 module.vec_znx_dft_apply(
                     1,
+                    1,
                     0,
                     &mut dft.to_backend_mut(),
                     0,
@@ -2007,6 +2049,7 @@ fn idft_normalize_windows() {
             {
                 let addend = vec_znx_backend_ref::<Gpu, Standard>(&addend).with_shape(shape);
                 module.vec_znx_idft_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res).with_shape(shape),
                     base2k,
                     limbs * base2k,
@@ -2015,14 +2058,15 @@ fn idft_normalize_windows() {
                     &mut dft.to_backend_mut(),
                     0,
                     base2k,
-                    with_addend.then_some((&addend, 0)),
-                    None,
+                    with_addend.then_some((&addend, 0..1)),
+                    &mut [],
                     &mut scratch.arena(),
                 );
             }
             {
                 let addend = vec_znx_backend_ref::<Gpu, Standard>(&addend_dense);
                 module.vec_znx_idft_normalize(
+                    1,
                     &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res_dense),
                     base2k,
                     limbs * base2k,
@@ -2031,8 +2075,8 @@ fn idft_normalize_windows() {
                     &mut dft_dense.to_backend_mut(),
                     0,
                     base2k,
-                    with_addend.then_some((&addend, 0)),
-                    None,
+                    with_addend.then_some((&addend, 0..1)),
+                    &mut [],
                     &mut scratch.arena(),
                 );
             }
@@ -2084,7 +2128,7 @@ fn test_idft_normalize_witness_stride() {
                 });
                 let mut dst = vec_znx_backend_mut::<Gpu, R>(&mut res).window_limbs(0, step, 1);
                 let mut a = dft.to_backend_mut();
-                module.vec_znx_idft_normalize(&mut dst, 50, 50, 0, 0, &mut a, 0, 50, None, Some(witness), &mut work);
+                module.vec_znx_idft_normalize(1, &mut dst, 50, 50, 0, 0, &mut a, 0, 50, None, &mut [witness], &mut work);
             }));
             let after = [res.data(), q.data(), r.data(), dft.data(), &scratch.data].map(Gpu::to_host_bytes);
             if limbs == 2 {
@@ -2152,7 +2196,14 @@ where
 {
     let mut res = upload_vec_znx::<B, Standard>(before);
     let mut source = module.source(seed);
-    module.vec_znx_fill_uniform_source(base2k, k, &mut vec_znx_backend_mut::<B, Standard>(&mut res), col, &mut source);
+    module.vec_znx_fill_uniform_source(
+        1,
+        base2k,
+        k,
+        &mut vec_znx_backend_mut::<B, Standard>(&mut res),
+        col,
+        &mut source,
+    );
     (download_vec_znx::<B, Standard>(&res), *source.new_public_seed().as_bytes())
 }
 
@@ -2230,12 +2281,13 @@ fn uniform_noise_beyond_the_keystream_word_range_is_refused() {
         let before = Gpu::to_host_bytes(res.data());
         let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             MODULE.vec_znx_add_noise(
+                1,
                 50,
                 50,
                 &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
                 0,
                 Noise::Uniform { bits },
-                &PrivateSeed::from([0; 32]),
+                &mut MODULE.source([0; 32]),
             )
         }))
         .expect_err("vec_znx_add_noise accepted uniform noise beyond the keystream word range");
@@ -2285,12 +2337,14 @@ fn convolution_capacity_step_keeps_the_product() {
         );
         let mut res = transformed(&module, n, 1, res_size, &mut seed);
         module.cnv_apply_dft(
+            1,
             offset,
             &mut res.to_backend_mut(),
             0,
             &poulpy_hal::layouts::CnvPVecLToBackendRef::to_backend_ref(&left),
             0,
             &poulpy_hal::layouts::CnvPVecRToBackendRef::to_backend_ref(&right),
+            0,
             0,
             1,
             &mut ScratchOwned::<Gpu>::alloc(<Module<Gpu> as CnvOps<Gpu>>::cnv_apply_dft_tmp_bytes(
@@ -2784,7 +2838,7 @@ fn gadget_operands_of_many_sources_match_one_at_a_time() {
             for (i, a) in a.iter_mut().enumerate() {
                 for col in 0..=rank {
                     let coefficients = vec_znx_backend_ref::<Gpu, R>(&coefficients);
-                    module.vec_znx_dft_apply(count, i, &mut a.to_backend_mut(), col, &coefficients, col);
+                    module.vec_znx_dft_apply(1, count, i, &mut a.to_backend_mut(), col, &coefficients, col);
                 }
             }
             let mut a: Vec<VecZnxDftBackendMut<'_, Gpu, R>> = a.iter_mut().map(|a| a.with_limb_range_mut(0, a_size)).collect();
@@ -3755,8 +3809,8 @@ fn tensor_columns_launch_once() {
         let mut res = vector::<Standard>(n, count, 3, &mut 7);
         let (mut diag, rest) = scratch.arena().take_vec_znx_dft_scratch::<Standard>(n, cols, size);
         let (mut cross, mut rest) = rest.take_vec_znx_dft_scratch::<Standard>(n, count - cols, size);
-        module.vec_znx_dft_apply_columns(cols, 1, 0, &mut diag, 0, &a, 0);
-        module.vec_znx_dft_apply_columns(count - cols, 1, 0, &mut cross, 0, &a, 0);
+        module.vec_znx_dft_apply(cols, 1, 0, &mut diag, 0, &a, 0);
+        module.vec_znx_dft_apply(count - cols, 1, 0, &mut cross, 0, &a, 0);
         let mut witnesses = Vec::new();
         let mut arena = held.arena();
         if let Some((limbs, sum)) = sizes {
@@ -3858,14 +3912,20 @@ fn glwe_operations_launch_once_for_every_column() {
         let a = random_glwe::<R>(module, (N, rank), a.0, a.1, seed);
         let b = random_glwe::<R>(module, (N, rank), 4, 200, seed);
         let plaintext = random_glwe::<R>(module, (N, 0), 2, 100, seed);
-        let mut owned = ScratchOwned::<Gpu>::alloc(0);
+        let mut owned = ScratchOwned::<Gpu>::alloc(
+            GLWEShift::<Gpu, R>::glwe_shift_tmp_bytes(module, 5).max(GLWENormalize::<Gpu, R>::glwe_normalize_tmp_bytes(module)),
+        );
+        // The columns both operands have, then the others.
+        let mixed = if rank == 0 { 1 } else { 2 };
         let mut check = |what: &str, want: usize, op: GlweOperation<'_, R>| {
             let launches = launches_of(|| op(&mut res, &mut owned.arena()));
             assert_eq!(launches, want, "{what}: rank {rank}, res_k {res_k}");
         };
         check("add", 1, &mut |res, _| module.glwe_add_into(res, &a, &b));
-        check("add a plaintext", 1, &mut |res, _| module.glwe_add_into(res, &a, &plaintext));
-        check("add to a plaintext", 1, &mut |res, _| {
+        check("add a plaintext", mixed, &mut |res, _| {
+            module.glwe_add_into(res, &a, &plaintext)
+        });
+        check("add to a plaintext", mixed, &mut |res, _| {
             module.glwe_add_into(res, &plaintext, &a)
         });
         check("add_assign", joins, &mut |res, _| module.glwe_add_assign(res, &a));
@@ -3873,8 +3933,10 @@ fn glwe_operations_launch_once_for_every_column() {
             module.glwe_add_assign(res, &plaintext)
         });
         check("sub", 1, &mut |res, _| module.glwe_sub(res, &a, &b));
-        check("sub a plaintext", 1, &mut |res, _| module.glwe_sub(res, &a, &plaintext));
-        check("sub from a plaintext", 1, &mut |res, _| module.glwe_sub(res, &plaintext, &a));
+        check("sub a plaintext", mixed, &mut |res, _| module.glwe_sub(res, &a, &plaintext));
+        check("sub from a plaintext", mixed, &mut |res, _| {
+            module.glwe_sub(res, &plaintext, &a)
+        });
         check("sub_assign", joins, &mut |res, _| module.glwe_sub_assign(res, &a));
         // A negation, then an addition.
         check("sub_negate_assign", 1 + joins, &mut |res, _| {
@@ -3884,7 +3946,7 @@ fn glwe_operations_launch_once_for_every_column() {
         check("negate_assign", 1, &mut |res, _| module.glwe_negate_assign(res));
         check("zero", 1, &mut |res, _| module.glwe_zero(res));
         check("copy", 1, &mut |res, s| module.glwe_copy(res, &a, s));
-        check("copy a plaintext", 1, &mut |res, s| module.glwe_copy(res, &plaintext, s));
+        check("copy a plaintext", mixed, &mut |res, s| module.glwe_copy(res, &plaintext, s));
         check("normalize", 1, &mut |res, s| module.glwe_normalize(res, &a, s));
         check("normalize_assign", 1, &mut |res, s| module.glwe_normalize_assign(res, s));
         for k in [0, 1, GLWE_BASE2K - 1, GLWE_BASE2K, 2 * GLWE_BASE2K + 3, 1000] {
@@ -3921,7 +3983,9 @@ fn glwe_operations_launch_once_for_every_column() {
             assert_eq!(launches, want, "{what}: rank {rank}");
         };
         check("rotate", 1, &mut |res, _| module.glwe_rotate(3, res, &a));
-        check("rotate a plaintext", 1, &mut |res, _| module.glwe_rotate(3, res, &plaintext));
+        check("rotate a plaintext", if rank == 0 { 1 } else { 2 }, &mut |res, _| {
+            module.glwe_rotate(3, res, &plaintext)
+        });
         // The rotated columns go through a temporary.
         check("rotate_assign", 2, &mut |res, s| module.glwe_rotate_assign(3, res, s));
         check("mul_xp_minus_one", 2, &mut |res, _| module.glwe_mul_xp_minus_one(3, res, &a));
@@ -3994,6 +4058,8 @@ fn glwe_operations_resume_across_launches() {
         host
     };
     let mut scratch = ScratchOwned::<Portable>::alloc(GLWEShift::<Portable>::glwe_shift_tmp_bytes(&portable, limbs));
+    let scratch_bytes =
+        GLWEShift::<Gpu>::glwe_shift_tmp_bytes(&module, limbs).max(GLWENormalize::<Gpu>::glwe_normalize_tmp_bytes(&module));
     macro_rules! check {
         ($launches:expr, |$m:ident, $res:ident, $a:ident, $s:ident| $op:expr) => {{
             let mut res = random_glwe::<Standard>(&module, (8, 1), limbs, limbs * GLWE_BASE2K - 7, &mut seed);
@@ -4002,7 +4068,7 @@ fn glwe_operations_resume_across_launches() {
                 let ($m, $res, $a, $s) = (&portable, &mut want, &source_host, &mut scratch.arena());
                 $op;
             }
-            let mut owned = ScratchOwned::<Gpu>::alloc(0);
+            let mut owned = ScratchOwned::<Gpu>::alloc(scratch_bytes);
             let launches = launches_of(|| {
                 let ($m, $res, $a, $s) = (&module, &mut res, &source, &mut owned.arena());
                 $op;
@@ -4056,7 +4122,7 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
         let host = |module: &Module<Gpu>, view: &poulpy_hal::layouts::VecZnxDftBackendRef<'_, Gpu>, cols: usize| {
             let mut owned = module.vec_znx_dft_alloc(n, cols, view.size());
             for col in 0..cols {
-                module.vec_znx_dft_copy(1, 0, &mut owned.to_backend_mut(), col, view, col);
+                module.vec_znx_dft_copy(1, 1, 0, &mut owned.to_backend_mut(), col, view, col);
             }
             DataView::data(&owned).to_host()
         };
@@ -4071,9 +4137,9 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
             let (mut res, arena) = arena.take_vec_znx_dft_slice_scratch(n, m, 2, res_size);
             let (mut add, _) = arena.take_vec_znx_dft_slice_scratch(n, m, 2, res_size);
             for i in 0..m {
-                module.vec_znx_dft_copy(1, 0, &mut a[i].to_backend_mut(), 0, &sources[i].to_backend_ref(), 0);
+                module.vec_znx_dft_copy(1, 1, 0, &mut a[i].to_backend_mut(), 0, &sources[i].to_backend_ref(), 0);
                 for col in 0..2 {
-                    module.vec_znx_dft_copy(1, 0, &mut add[i].to_backend_mut(), col, &bodies[i].to_backend_ref(), col);
+                    module.vec_znx_dft_copy(1, 1, 0, &mut add[i].to_backend_mut(), col, &bodies[i].to_backend_ref(), col);
                 }
             }
             let a_refs: Vec<_> = a.iter().map(|a| a.to_backend_ref()).collect();
@@ -4111,7 +4177,7 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
             for accumulate in [true, false] {
                 for i in 0..m {
                     for col in 0..2 {
-                        module.vec_znx_dft_copy(1, 0, &mut res[i].to_backend_mut(), col, &starts[i].to_backend_ref(), col);
+                        module.vec_znx_dft_copy(1, 1, 0, &mut res[i].to_backend_mut(), col, &starts[i].to_backend_ref(), col);
                     }
                 }
                 {
@@ -4133,7 +4199,7 @@ fn many_source_products_match_one_launch_each_at_full_degree() {
                 for i in 0..m {
                     let mut want = module.vec_znx_dft_alloc(n, 2, res_size);
                     for col in 0..2 {
-                        module.vec_znx_dft_copy(1, 0, &mut want.to_backend_mut(), col, &starts[i].to_backend_ref(), col);
+                        module.vec_znx_dft_copy(1, 1, 0, &mut want.to_backend_mut(), col, &starts[i].to_backend_ref(), col);
                     }
                     crate::hal_impl::gglwe_product_fused(
                         &mut want.to_backend_mut(),
@@ -4220,27 +4286,27 @@ fn empty_results_refuse_operand_columns_out_of_range() {
     for storage in [2, 0] {
         let mut res = vector::<Standard>(N, 2, storage, &mut seed).with_shape(empty);
         let mut res = vec_znx_backend_mut::<Gpu, Standard>(&mut res);
-        refuses("vec_znx_add", &mut || module.vec_znx_add(&mut res, 0, &a, 2, &a, 0));
-        refuses("vec_znx_copy", &mut || module.vec_znx_copy(&mut res, 0, &a, 2));
+        refuses("vec_znx_add", &mut || module.vec_znx_add(1, &mut res, 0, &a, 2, &a, 0));
+        refuses("vec_znx_copy", &mut || module.vec_znx_copy(1, &mut res, 0, &a, 2));
 
         let mut big = module.vec_znx_big_alloc(N, 2, storage).with_shape(empty);
         let a_big = a_big.to_backend_ref();
         refuses("vec_znx_big_add", &mut || {
-            module.vec_znx_big_add(&mut big.to_backend_mut(), 0, &a_big, 2, &a_big, 0)
+            module.vec_znx_big_add(1, &mut big.to_backend_mut(), 0, &a_big, 2, &a_big, 0)
         });
         refuses("vec_znx_big_from_small", &mut || {
-            module.vec_znx_big_from_small(&mut big.to_backend_mut(), 0, &a, 2)
+            module.vec_znx_big_from_small(1, &mut big.to_backend_mut(), 0, &a, 2)
         });
 
         let mut dft = module.vec_znx_dft_alloc(N, 2, storage).with_shape(empty);
         let a_dft = a_dft.to_backend_ref();
         refuses("vec_znx_dft_add", &mut || {
-            module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &a_dft, 2, &a_dft, 0)
+            module.vec_znx_dft_add(1, &mut dft.to_backend_mut(), 0, &a_dft, 2, &a_dft, 0)
         });
         // The last column is valid, even though its base would exceed u32 if there were a limb.
         let col = (u32::MAX as usize / (4 * N)) + 1;
         let source = VecZnxDftOwned::<Gpu>::from_data(Gpu::alloc_zeroed_bytes(storage * 4), N, col + 1, 0);
-        module.vec_znx_dft_add(&mut dft.to_backend_mut(), 0, &source.to_backend_ref(), col, &a_dft, 0);
+        module.vec_znx_dft_add(1, &mut dft.to_backend_mut(), 0, &source.to_backend_ref(), col, &a_dft, 0);
     }
 }
 
@@ -4272,6 +4338,7 @@ fn empty_operands_are_checked_on_their_layout() {
         refuses!(
             empty,
             module.vec_znx_gadget_decompose(
+                1,
                 &mut vec_znx_backend_mut::<Gpu, Standard>(&mut empty),
                 0,
                 &vec_znx_backend_ref::<Gpu, Standard>(&source),
@@ -4288,6 +4355,7 @@ fn empty_operands_are_checked_on_their_layout() {
         refuses!(
             res,
             module.vec_znx_negate(
+                1,
                 &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
                 0,
                 &vec_znx_backend_ref::<Gpu, Standard>(&a),
@@ -4298,7 +4366,7 @@ fn empty_operands_are_checked_on_their_layout() {
         let mut res_big = VecZnxBigOwned::<Gpu, Standard>::from_data(Gpu::from_host_bytes(&[0x5a; 256]), 16, 1, 1);
         refuses!(
             res_big,
-            module.vec_znx_big_negate(&mut res_big.to_backend_mut(), 0, &a_big.to_backend_ref(), 0),
+            module.vec_znx_big_negate(1, &mut res_big.to_backend_mut(), 0, &a_big.to_backend_ref(), 0),
             "vec_znx_big_negate"
         );
 
@@ -4307,6 +4375,7 @@ fn empty_operands_are_checked_on_their_layout() {
         refuses!(
             res,
             module.vec_znx_ci_embed(
+                1,
                 &mut vec_znx_backend_mut::<Gpu, Standard>(&mut res),
                 0,
                 &vec_znx_backend_ref::<Gpu, ConjugateInvariant>(&a_ci),
@@ -4318,6 +4387,7 @@ fn empty_operands_are_checked_on_their_layout() {
         refuses!(
             res_ci,
             module.vec_znx_ci_trace(
+                1,
                 &mut vec_znx_backend_mut::<Gpu, ConjugateInvariant>(&mut res_ci),
                 0,
                 &vec_znx_backend_ref::<Gpu, Standard>(&a),
@@ -4347,6 +4417,7 @@ fn big_normalize_sum_across_launches() {
     let mut sum = module.vec_znx_big_alloc::<Standard>(1, 1, limbs);
     let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
     module.vec_znx_big_normalize(
+        1,
         &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
         62,
         62,
@@ -4355,7 +4426,7 @@ fn big_normalize_sum_across_launches() {
         &a.to_backend_ref(),
         62,
         0,
-        Some(RoundingWitness::Sum(sum.to_backend_mut(), 0)),
+        &mut [RoundingWitness::Sum(sum.to_backend_mut(), 0)],
         &mut ScratchOwned::<Gpu>::alloc(module.vec_znx_big_normalize_tmp_bytes()).arena(),
     );
     assert_eq!(download_vec_znx::<Gpu, Standard>(&out).at(0, 0)[0], 1);
@@ -4376,11 +4447,12 @@ fn normalize_drops_more_than_32_bits_of_counts() {
     for with_carry in [false, true] {
         let mut out = module.vec_znx_alloc::<Standard>(1, 1, 1);
         let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
-        let witness = with_carry.then_some(RoundingWitness::Carry(RoundingCarry {
+        let mut witness = with_carry.then_some(RoundingWitness::Carry(RoundingCarry {
             quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
             remainder: None,
         }));
         module.vec_znx_big_normalize(
+            1,
             &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
             8,
             8,
@@ -4389,7 +4461,7 @@ fn normalize_drops_more_than_32_bits_of_counts() {
             &a.to_backend_ref(),
             62,
             0,
-            witness,
+            witness.as_mut_slice(),
             &mut scratch.arena(),
         );
         // `first` weighs `2^-8` once scaled: one digit at radix and precision 8.
@@ -4412,6 +4484,7 @@ fn normalize_inserts_more_than_32_bits_of_counts() {
     let mut quotient = module.vec_znx_alloc::<Standard>(1, 1, 1);
     let mut scratch = ScratchOwned::<Gpu>::alloc(0);
     module.vec_znx_big_normalize(
+        1,
         &mut vec_znx_backend_mut::<Gpu, Standard>(&mut out),
         62,
         precision,
@@ -4420,10 +4493,10 @@ fn normalize_inserts_more_than_32_bits_of_counts() {
         &a.to_backend_ref(),
         62,
         0,
-        Some(RoundingWitness::Carry(RoundingCarry {
+        &mut [RoundingWitness::Carry(RoundingCarry {
             quotient: (vec_znx_backend_mut::<Gpu, Standard>(&mut quotient), 0),
             remainder: None,
-        })),
+        })],
         &mut scratch.arena(),
     );
     // The source weighs `2^-62`: the leading limb of the output is its digit.

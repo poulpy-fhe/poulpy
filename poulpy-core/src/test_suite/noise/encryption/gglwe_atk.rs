@@ -94,6 +94,7 @@ pub fn test_gglwe_automorphism_key_encrypt_sk<
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_out_backend);
                 for i in 0..atk.rank().into() {
                     module.vec_znx_automorphism(
+                        1,
                         module.galois_element_inv::<Rg>(p),
                         &mut sk_out_backend_as_vec,
                         i,
@@ -197,6 +198,7 @@ pub fn test_gglwe_automorphism_key_compressed_encrypt_sk<BE: crate::test_suite::
                     crate::test_suite::noise::scalar_znx_as_vec_znx_backend_mut::<BE, Rg>(&mut sk_out_backend);
                 for i in 0..atk_compressed.rank().into() {
                     module.vec_znx_automorphism(
+                        1,
                         module.galois_element_inv::<Rg>(p),
                         &mut sk_out_backend_as_vec,
                         i,

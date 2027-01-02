@@ -46,7 +46,7 @@ pub type GGLWEProductRound<'a, B, Rg = Standard> = dyn FnMut(&mut VecZnxBackendM
 pub trait GGLWEProductRoundings<B: Backend, Rg: Ring = Standard> {
     /// Runs `round` on the columns `0..cols` of `res`, in increasing order, in one call or in several on consecutive ranges
     /// that cover them. Each call hands over what is taken of the roundings of its range: no witness, or one per column, as
-    /// `vec_znx_idft_normalize_columns` takes them, and with carries the arena of the largest of their carry queries.
+    /// `vec_znx_idft_normalize` takes them, and with carries the arena of the largest of their carry queries.
     /// One call lets a backend round every column at once.
     fn round(&mut self, res: &mut VecZnxBackendMut<'_, B, Rg>, cols: usize, round: &mut GGLWEProductRound<'_, B, Rg>);
 }
@@ -320,13 +320,13 @@ pub unsafe trait GGLWEProductDigitsStridedImpl<Rg: Ring = Standard>: Backend + H
     ///
     /// - `witness` takes what each rounding hands over beside its output: with one, the roundings
     ///   run inside `witness.round(res, cols, ..)`, on the ranges of columns it asks for, in
-    ///   order, with the witnesses it hands over there, as `vec_znx_idft_normalize_columns` takes
+    ///   order, with the witnesses it hands over there, as `vec_znx_idft_normalize` takes
     ///   them, the sum on its column or the carry on its columns.
     ///
     /// The reference, [`gglwe_product_idft_normalize_reference`](crate::reference::keyswitching::GGLWEProductDigitsStridedReference::gglwe_product_idft_normalize_reference),
     /// takes the product into `res_dft`, adds the addends there and calls `vec_znx_idft_normalize`
-    /// column by column, and [`gglwe_product_idft_normalize_witnessed_derived`](crate::oep::gglwe_product_idft_normalize_witnessed_derived)
-    /// is that composition with each of those calls run through a witness. Overrides must reproduce
+    /// on every column, and [`gglwe_product_idft_normalize_witnessed_derived`](crate::oep::gglwe_product_idft_normalize_witnessed_derived)
+    /// is that composition with the roundings run through a witness. Overrides must reproduce
     /// them bit for bit, what each witness holds included, within
     /// [`Self::gglwe_product_idft_normalize_tmp_bytes`] and, with a witness, what
     /// `vec_znx_idft_normalize` asks for the carry of one rounding; the caller records the metadata

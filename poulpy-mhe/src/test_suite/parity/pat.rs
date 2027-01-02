@@ -53,6 +53,7 @@ where
     for (i, (_, sk)) in secrets.iter().enumerate() {
         let mut pt = module_ref.glwe_plaintext_alloc_from_infos(&layout);
         module_ref.vec_znx_fill_uniform_source(
+            1,
             layout.base2k.as_usize(),
             layout.k.as_usize(),
             &mut vec_znx_backend_mut::<BR, Standard>(pt.data_mut()),

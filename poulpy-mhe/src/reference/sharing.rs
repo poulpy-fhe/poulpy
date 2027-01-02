@@ -114,17 +114,18 @@ where
         {
             let (mut pt, mut scratch_1) = scratch.borrow().take_glwe_plaintext_scratch(mask);
             self.glwe_mask_inner_product(&mut pt, mask, sk, &mut scratch_1);
-            self.vec_znx_fill_uniform_source(base2k, k, secret.to_backend_mut().data_mut(), 0, source_xm);
+            self.vec_znx_fill_uniform_source(1, base2k, k, secret.to_backend_mut().data_mut(), 0, source_xm);
             secret.set_canonical(true);
             self.glwe_sub(public, &pt, secret);
             self.glwe_normalize_assign(public, &mut scratch_1);
             self.vec_znx_add_noise(
+                1,
                 base2k,
                 k,
                 GLWEToBackendMut::<BE>::to_backend_mut(public).data_mut(),
                 0,
                 flood,
-                &source_smudge.new_private_seed(),
+                source_smudge,
             );
             self.glwe_normalize_assign(public, &mut scratch_1);
         }
@@ -181,7 +182,7 @@ where
         let tmp_bytes = self.mhe_glwe_enc_to_share_share_finalize_tmp_bytes_reference();
         assert!(scratch.available() >= tmp_bytes, "invalid finalization: insufficient scratch");
         self.glwe_add_assign(secret, public);
-        self.vec_znx_add_assign(secret.to_backend_mut().data_mut(), 0, ct.to_backend_ref().data(), 0);
+        self.vec_znx_add_assign(1, secret.to_backend_mut().data_mut(), 0, ct.to_backend_ref().data(), 0);
         self.glwe_normalize_assign(secret, scratch);
         scratch.wipe(tmp_bytes);
     }

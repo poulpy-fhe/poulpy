@@ -12,7 +12,7 @@ fn copies_raw<R: LWEInfos, A: LWEInfos>(res: &R, a: &A) -> bool {
     res.base2k() == a.base2k() && res.k() >= a.k()
 }
 
-/// One `mat_znx_copy` or `mat_znx_normalize` per output column: the first `res` rows of `a` at `res`'s radix and
+/// One `mat_znx_copy` or `mat_znx_normalize` of every output column: the first `res` rows of `a` at `res`'s radix and
 /// precision.
 #[expect(clippy::too_many_arguments, reason = "the radix and precision of both operands")]
 fn mat_znx_rows_copy<BE: Backend, Rg: Ring>(
@@ -27,12 +27,11 @@ fn mat_znx_rows_copy<BE: Backend, Rg: Ring>(
 ) where
     Module<BE>: MatZnxCopy<BE, Rg> + MatZnxNormalize<BE, Rg>,
 {
-    for col in 0..res.cols_out() {
-        if raw {
-            module.mat_znx_copy(res, col, a, col);
-        } else {
-            module.mat_znx_normalize(res, res_base2k, res_k, 0, col, a, a_base2k, col, &mut scratch.borrow());
-        }
+    let cols = res.cols_out();
+    if raw {
+        module.mat_znx_copy(cols, res, 0, a, 0);
+    } else {
+        module.mat_znx_normalize(cols, res, res_base2k, res_k, 0, 0, a, a_base2k, 0, scratch);
     }
 }
 

@@ -184,10 +184,11 @@ where
         module.glwe_secret_prepare(&mut sk_prepared, &sk);
         let mut pt_scalar: ScalarZnx<BE::OwnedBuf, BE::ZnxWord, Rg> = module.scalar_znx_alloc(n, 1);
         module.scalar_znx_fill_distribution(
+            1,
             &mut scalar_znx_backend_mut::<BE, Rg>(&mut pt_scalar),
             0,
             Distribution::TernaryFixed(n),
-            &source_xs.new_private_seed(),
+            &mut source_xs,
         );
 
         let mut ggsw: GGSW<BE::OwnedBuf, BE::ZnxWord, Rg> = module.ggsw_alloc_from_infos(&layout);

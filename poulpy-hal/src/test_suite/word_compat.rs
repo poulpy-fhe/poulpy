@@ -85,6 +85,7 @@ pub fn test_word_compat_svp_ppol_prepare_bytes<BA, BB, Rg: Ring>(
     let mut scalar_a = module_a.scalar_znx_alloc(params.n, cols);
     for col in 0..cols {
         module_a.vec_znx_fill_uniform_source(
+            1,
             base2k,
             base2k,
             &mut ScalarZnxAsVecZnxBackendMut::<BA, Rg>::as_vec_znx_backend_mut(&mut scalar_a),
@@ -99,12 +100,14 @@ pub fn test_word_compat_svp_ppol_prepare_bytes<BA, BB, Rg: Ring>(
     let mut svp_b: SvpPPolOwned<BB, Rg> = module_b.svp_ppol_alloc(params.n, cols, PrepareHint::Reuse);
     for j in 0..cols {
         module_a.svp_ppol_prepare(
+            1,
             &mut svp_a.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BA, Rg>(&scalar_a),
             j,
         );
         module_b.svp_ppol_prepare(
+            1,
             &mut svp_b.to_backend_mut(),
             j,
             &scalar_znx_backend_ref::<BB, Rg>(&scalar_b),
@@ -149,6 +152,7 @@ pub fn test_word_compat_vmp_pmat_prepare_bytes<BA, BB, Rg: Ring>(
         for col_in in 0..cols_in {
             for col in 0..cols_out {
                 module_a.vec_znx_fill_uniform_source(
+                    1,
                     base2k,
                     size * base2k,
                     &mut MatZnxAtBackendMut::<BA, Rg>::at_backend_mut(&mut mat_a, row, col_in),

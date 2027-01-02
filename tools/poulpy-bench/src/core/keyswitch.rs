@@ -234,21 +234,20 @@ pub fn runner_glwe_keyswitch_dft_sum<BE, M: Measurement, const COMPOSED: bool>(
             switch(composed, &module, &mut acc);
             let mut out = module.vec_znx_alloc::<Standard>(n, cols, size);
             let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_idft_normalize_tmp_bytes(size, size));
-            for col in 0..cols {
-                module.vec_znx_idft_normalize(
-                    &mut <VecZnx<BE::OwnedBuf, i64> as VecZnxToBackendMut<BE, Standard>>::to_backend_mut(&mut out),
-                    base2k,
-                    size * base2k,
-                    0,
-                    col,
-                    &mut acc.to_backend_mut(),
-                    col,
-                    base2k,
-                    None,
-                    None,
-                    &mut scratch.borrow(),
-                );
-            }
+            module.vec_znx_idft_normalize(
+                cols,
+                &mut <VecZnx<BE::OwnedBuf, i64> as VecZnxToBackendMut<BE, Standard>>::to_backend_mut(&mut out),
+                base2k,
+                size * base2k,
+                0,
+                0,
+                &mut acc.to_backend_mut(),
+                0,
+                base2k,
+                None,
+                &mut [],
+                &mut scratch.borrow(),
+            );
             module.synchronize();
             BE::to_host_bytes(out.data())
         };

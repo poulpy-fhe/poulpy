@@ -116,6 +116,7 @@ where
     let mut scratch = ScratchOwned::<BE>::alloc(module.vec_znx_normalize_tmp_bytes());
     let glwe = GLWEToBackendRef::<BE, Rg>::to_backend_ref(ct);
     module.vec_znx_normalize(
+        1,
         &mut VecZnxToBackendMut::<BE, Rg>::to_backend_mut(&mut out),
         bits,
         bits,
@@ -529,7 +530,7 @@ where
     let words = |a: &VecZnx<B::OwnedBuf, i64, R>| download_vec_znx::<B, R>(a).raw().to_vec();
     let read = |column: &VecZnxBackendRef<'_, B, R>| {
         let mut copy = dirty(1);
-        B::vec_znx_copy(module, &mut vec_znx_backend_mut::<B, R>(&mut copy), 0, column, 0);
+        B::vec_znx_copy(module, 1, &mut vec_znx_backend_mut::<B, R>(&mut copy), 0, column, 0);
         words(&copy)
     };
     for lambda in [1, 8, profile.max_pass_bits()] {

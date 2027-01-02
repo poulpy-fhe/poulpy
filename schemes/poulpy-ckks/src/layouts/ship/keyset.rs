@@ -489,7 +489,7 @@ where
 {
     let mut dst = GLWESecretToBackendMut::<BE>::to_backend_mut(dst);
     let src = GLWESecretToBackendRef::<BE>::to_backend_ref(src);
-    module.scalar_znx_automorphism(p, dst.data_mut(), 0, src.data(), 0);
+    module.scalar_znx_automorphism(1, p, dst.data_mut(), 0, src.data(), 0);
 }
 
 /// The host transfer buffer for the sparse support, including on an aborted upload.

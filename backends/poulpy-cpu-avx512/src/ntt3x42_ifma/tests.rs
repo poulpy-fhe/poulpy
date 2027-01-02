@@ -202,6 +202,7 @@ mod ntt3x42_ifma_tests {
             test_vec_znx_mul_xp_minus_one_assign_derived => poulpy_hal::test_suite::derived::test_vec_znx_mul_xp_minus_one_assign_derived,
             test_scalar_znx_ci_embed_derived => poulpy_hal::test_suite::derived::test_scalar_znx_ci_embed_derived,
             test_ci_embed_columns => poulpy_hal::test_suite::columns::test_ci_embed_columns,
+            test_vec_znx_monomial_columns => poulpy_hal::test_suite::columns::test_vec_znx_monomial_columns,
             test_transfer_padded_lengths => poulpy_hal::test_suite::transfer::test_transfer_padded_lengths,
         }
     }

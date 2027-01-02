@@ -32,9 +32,7 @@ pub fn runner_vec_znx_mul_xp_minus_one<B: Backend<ZnxWord = i64>, M: Measurement
     bencher.iter(|| {
         let a = vec_znx_backend_ref::<B, Standard>(&a);
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_mul_xp_minus_one(-7, &mut res, i, &a, i);
-        }
+        module.vec_znx_mul_xp_minus_one(sweep.cols, -7, &mut res, 0, &a, 0);
         module.synchronize();
         black_box(());
     });
@@ -59,9 +57,7 @@ pub fn runner_vec_znx_mul_xp_minus_one_assign<B: Backend<ZnxWord = i64>, M: Meas
 
     bencher.iter(|| {
         let mut res = vec_znx_backend_mut::<B, Standard>(&mut res);
-        for i in 0..sweep.cols {
-            module.vec_znx_mul_xp_minus_one_assign(-7, &mut res, i, &mut scratch.borrow());
-        }
+        module.vec_znx_mul_xp_minus_one_assign(sweep.cols, -7, &mut res, 0, &mut scratch.borrow());
         module.synchronize();
         black_box(());
     });

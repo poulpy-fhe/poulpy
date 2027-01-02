@@ -31,7 +31,7 @@ where
     {
         let mut res = res.to_backend_mut();
         assert!(res.mask.cols() == 1, "lwe_fill_mask_from_source: LWE mask cols must be 1");
-        self.vec_znx_fill_uniform_source(base2k, res.k().as_usize(), &mut res.mask, 0, source_xa);
+        self.vec_znx_fill_uniform_source(1, base2k, res.k().as_usize(), &mut res.mask, 0, source_xa);
     }
 }
 
@@ -129,24 +129,25 @@ where
                 let (mut tmp_hadamard, scratch_1) = scratch.borrow().take_vec_znx_big_scratch(res_n, 1, res_size);
                 {
                     let res_ref = res.to_backend_ref();
-                    self.vec_znx_big_scalar_product(&mut tmp_hadamard, 0, &res_ref.mask, 0, &sk.data, 0);
+                    self.vec_znx_big_scalar_product(1, &mut tmp_hadamard, 0, &res_ref.mask, 0, &sk.data, 0);
                 }
 
                 // tmp_scalar[limb][0] = sum_k tmp_hadamard[limb][k] = <mask, sk>
                 let (mut tmp_scalar, mut scratch_2) = scratch_1.take_vec_znx_big_scratch(1, 1, res_size);
-                self.vec_znx_big_inner_sum(&mut tmp_scalar, 0, 0, &tmp_hadamard.to_backend_ref(), 0);
+                self.vec_znx_big_inner_sum(1, &mut tmp_scalar, 0, 0, &tmp_hadamard.to_backend_ref(), 0);
 
                 // tmp_scalar = m - <mask, sk>
-                self.vec_znx_big_sub_small_negate_assign(&mut tmp_scalar, 0, &pt.data, 0);
+                self.vec_znx_big_sub_small_negate_assign(1, &mut tmp_scalar, 0, &pt.data, 0);
 
                 // tmp_scalar = m - <mask, sk> + e
                 self.vec_znx_big_add_noise(
+                    1,
                     base2k,
                     res.k().as_usize(),
                     &mut tmp_scalar,
                     0,
                     Noise::ENCRYPTION,
-                    &source_xe.new_private_seed(),
+                    source_xe,
                 );
 
                 // Normalize into res.body.
@@ -154,6 +155,7 @@ where
                     let res_k = res.k().as_usize();
                     let mut res_mut = res.to_backend_mut();
                     self.vec_znx_big_normalize(
+                        1,
                         &mut res_mut.body,
                         base2k,
                         res_k,
@@ -162,7 +164,7 @@ where
                         &tmp_scalar.to_backend_ref(),
                         base2k,
                         0,
-                        None,
+                        &mut [],
                         &mut scratch_2.borrow(),
                     )
                 }

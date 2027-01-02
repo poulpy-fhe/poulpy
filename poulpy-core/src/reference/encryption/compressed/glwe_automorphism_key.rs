@@ -95,7 +95,7 @@ where
             {
                 let sk_backend = scalar_znx_as_vec_znx_backend_ref_from_ref::<BE, Rg>(sk.data());
                 let mut sk_out_backend = scalar_znx_as_vec_znx_backend_mut_from_mut::<BE, Rg>(sk_out.data_mut());
-                self.vec_znx_automorphism_columns(
+                self.vec_znx_automorphism(
                     sk.rank().into(),
                     self.galois_element_inv::<Rg>(p),
                     &mut sk_out_backend,

@@ -218,8 +218,8 @@ pub(crate) fn glwe_encrypt_pk_smudged_derived<BE, R, P, K, Rg: Ring>(
     BE::glwe_encrypt_pk_sampled_at(module, res, Some((pt, 0)), false, pk, k_sample, source_xu, source_xe, scratch);
     {
         let mut res = res.to_backend_mut();
-        BE::vec_znx_add_noise(module, base2k, k, &mut res.data, 0, flood, &source_smudge.new_private_seed());
-        BE::vec_znx_normalize_assign(module, base2k, k, 0, &mut res.data, 0, scratch);
+        BE::vec_znx_add_noise(module, 1, base2k, k, &mut res.data, 0, flood, source_smudge);
+        BE::vec_znx_normalize_assign(module, 1, base2k, k, 0, &mut res.data, 0, scratch);
     }
     scratch.wipe(tmp_bytes);
     res.set_noise(noise);
